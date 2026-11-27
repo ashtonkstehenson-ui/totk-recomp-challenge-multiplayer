@@ -32,7 +32,7 @@ On 1.2.1, the game sends live movement, attack animations, body poses, and carri
 
 - The host runs `Host TOTK Room.cmd` in the game folder and leaves its window open. It shows the host addresses for your LAN or shared private network. The default TCP port is `5577`.
 - Once Link wakes on Great Sky Island, each player opens **F1 → Multiplayer**, picks a name, enters the host address and port, and selects **Connect**. On the host’s own PC use `127.0.0.1:5577`.
-- Use the same game version and Challenge Mode options for the same difficulty. The room shares player positions, progress, chat, and group challenges across each player’s separate game world.
+- Use the same game version and Challenge Mode options for the same difficulty. The room shares positions, animations, equipment, quest progress, chat, and group challenges. Each player advances their own save, including shrine and story objectives.
 
 ## Troubleshooting
 

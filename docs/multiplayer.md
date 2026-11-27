@@ -125,7 +125,8 @@ research probe `runtime/anim_probe.c`, `TOTK_ANIM_PROBE`):
 
 - his whole rotation as a quaternion (`game_player_quat`, the actor's 3x3 at +0x2c0): a back flip or a side jump turns
   the actor over, which angles about each axis cannot carry past 90 degrees;
-- the animation he plays and its frame (`game_player_anim`): the animation player at `[[[actor+0x238]+0xc8]+0x118]`,
+- the animation he plays and its frame (`game_player_anim`): the animation player at `[[[actor+0x238]+0xc8]+0x110]`
+  on 1.2.1 and `[[[actor+0x238]+0xc8]+0x118]` on 1.4.3,
   its first slot's FSKA at +0x80 (blended layers follow every 0xb0) and that slot's frame at +0x58. The game starts some
   animations past their first frame and plays them at its own pace, so the figure plays the frames the friend's game
   shows rather than counting its own;
@@ -133,9 +134,9 @@ research probe `runtime/anim_probe.c`, `TOTK_ANIM_PROBE`):
   +0x608, point at the asset calls of the game's `SLink2` file, whose key names are the clips of `Player_Voice`
   (`PV000_02`);
 - his body as the game draws it (`game_player_body`): the model unit `[actor+0x238]` holds the body's model
-  (`Link_RaulSkin`) at +0x3e0, whose `[+0x458]+0x8` is that model's skinning palette for the frame, per
-  `matrix_to_bone` entry a row-major 3x4 (the bone's pose times its inverse bind; the rigid entries after the smooth
-  ones are the pose itself). It is the final pose: the layers blended (the shield held up, the bow drawn), the rag doll,
+  (`Link_RaulSkin`) at +0x3e0. The model's skinning palette is at `[+0x4b0]+0x8` on 1.2.1 and `[+0x458]+0x8`
+  on 1.4.3. Each `matrix_to_bone` entry is a row-major 3x4. Smooth entries store the bone's pose times its inverse bind.
+  Rigid entries store the pose itself. It is the final pose: the layers blended (the shield held up, the bow drawn), the rag doll,
   the feet set on the ground. The palette is in world axes about a render origin on a 10 m grid near Link; the game
   takes it into Link's actor space and sends the rotations of 58 entries (spine, arms, hands, head, waist, belts, legs;
   not the face) as int16 quaternions with the translations of `Spine_1` and `Waist` (`link_figure.c`
@@ -167,9 +168,9 @@ Portuguese or Russian; `profile/item-names.tsv`, which the installer reads from 
 language (`net_mp.c` `event_text`) and lists them, with friends' unlocks, on the Multiplayer tab's Log page
 (`ui/menu.cpp` `mp_page_log`); the past events a newcomer gets show there without notices.
 
-On 1.4.3 the game reads its bool flags while it runs (`runtime/game_flags.c`, found with the research probe
-`runtime/gmd.c`): a global of the main module leads to the flag manager's bool table (21414 flags of 24 bytes, the
-value at byte 22) and its hash map (hash % capacity, linear probing). Flag names are MurmurHash3 (x86, 32 bits, seed 0)
+On 1.2.1 and 1.4.3 the game reads its bool flags while it runs (`runtime/game_flags.c`, found with the research probe
+`runtime/gmd.c`). A global of the main module leads to the flag manager's bool table and its hash map (hash % capacity,
+linear probing). Each flag is 24 bytes, with its value at byte 22. Flag names are MurmurHash3 (x86, 32 bits, seed 0)
 of names such as `IsGet.<actor>`, set the first time Link gets that actor's item; the game hashes every actor of its
 RomFS so (`game_flag_item`). A watcher thread keeps the changes for the room's thread, a reload's burst of hundreds as
 one mark. `TOTK_FLAG_LOG=1` logs every change, the other value tables' too, to `<profile>/flag-log.tsv`.
@@ -213,9 +214,9 @@ has equipped (the GameData pouch: `Pouch.<Weapon|Shield|Bow>.EquipIndex` is the 
 `Pouch.<kind>.Content.Name` its actor, a String64 array; `game_flags.c` reads both tables), and the arrow while a
 layer of his animation is `Bow_Attack_Charge`. Each item is an actor whose model object (its name at `+0x90`, the
 model file's, which the actor's pack's ModelInfo gives: `Weapon_Sword_168`, the Wooden Stick, shows
-`Weapon_Sword_103`) has a skinning palette at `[+0x458]+0x8`: the item as the game draws it this frame, in the hand or
-on the back. No fixed path from Link's actor leads there, so a background search finds the model object by its name's
-text in the heap and keeps it while it matches. It runs only while someone else is in the room, pauses between
+`Weapon_Sword_103`) has a skinning palette at `[+0x4b0]+0x8` on 1.2.1 and `[+0x458]+0x8` on 1.4.3. It holds the
+item's pose for this frame, in the hand or on the back. A background search finds the object by its name in the heap
+and keeps it while it matches. The search runs only while someone else is in the room, pauses between
 stretches of memory, waits twice as long after each search that finds nothing (up to a minute), and compares places
 modulo the 10 m grid the game draws each model about (an item's render origin can be a cell away from the body's); a
 search that ran again and again for that reason cost 0.5.0 a third of its frame rate in a room. `TOTK_MP_GEAR=0` turns
@@ -247,9 +248,9 @@ On 1.2.1, remote avatars use the overlay by default. It draws Link and carried e
 and a ground shadow. On 1.4.3, the G-buffer renderer remains the default. Both paths use the same room position
 and pose data.
 
-Each friend is drawn in the world as a textured, animated Link of the game's own models, into the game's G-buffer
-(`runtime/vk_figure.c`, `docs/maxwell.md` section 9), so the game lights, shadows and fogs them like its own
-characters. The figure, `profile/link-figure.bin`, is built at install time from the player's own RomFS
+The G-buffer renderer draws each friend as a textured, animated Link. The game's lighting, shadows and fog apply to
+these figures (`runtime/vk_figure.c`, `docs/maxwell.md` section 9). Both renderers use `profile/link-figure.bin`, built
+at install time from the player's own RomFS
 (`installer/steps.py` `link_figure`, `tools/link_figure.py`): the parts' `.bfres.mc` models through McSharp's
 MeshCodec decoder (the release's `bin/mcsharp`), the textures from TexToGo, and the curves of all 1560 of Link's
 skeletal animations (`Player_Animation`, about 35 MB), which the runtime evaluates at the frame it shows. Without it
