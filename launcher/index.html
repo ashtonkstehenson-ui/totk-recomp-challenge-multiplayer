@@ -1,0 +1,503 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>TotK Recomp</title>
+  <script type="module" src="/src/main.js"></script>
+</head>
+<body>
+  <!-- opening (main.js playIntro): the launcher's own art, skipped by a click or a key -->
+  <div id="intro" aria-hidden="true">
+    <div class="intro-sky"></div>
+    <div class="intro-motes"></div>
+    <svg class="intro-emblem" viewBox="0 0 300 300" aria-hidden="true">
+      <circle class="ring r1" cx="150" cy="150" r="140"/>
+      <circle class="ring r2" cx="150" cy="150" r="108"/>
+      <g class="ticks"><line x1="150.0" y1="36.0" x2="150.0" y2="14.0" style="--i:0"/><line x1="180.5" y1="36.0" x2="184.2" y2="22.5" style="--i:1"/><line x1="207.0" y1="51.3" x2="218.0" y2="32.2" style="--i:2"/><line x1="233.4" y1="66.6" x2="243.3" y2="56.7" style="--i:3"/><line x1="248.7" y1="93.0" x2="267.8" y2="82.0" style="--i:4"/><line x1="264.0" y1="119.5" x2="277.5" y2="115.8" style="--i:5"/><line x1="264.0" y1="150.0" x2="286.0" y2="150.0" style="--i:6"/><line x1="264.0" y1="180.5" x2="277.5" y2="184.2" style="--i:7"/><line x1="248.7" y1="207.0" x2="267.8" y2="218.0" style="--i:8"/><line x1="233.4" y1="233.4" x2="243.3" y2="243.3" style="--i:9"/><line x1="207.0" y1="248.7" x2="218.0" y2="267.8" style="--i:10"/><line x1="180.5" y1="264.0" x2="184.2" y2="277.5" style="--i:11"/><line x1="150.0" y1="264.0" x2="150.0" y2="286.0" style="--i:12"/><line x1="119.5" y1="264.0" x2="115.8" y2="277.5" style="--i:13"/><line x1="93.0" y1="248.7" x2="82.0" y2="267.8" style="--i:14"/><line x1="66.6" y1="233.4" x2="56.7" y2="243.3" style="--i:15"/><line x1="51.3" y1="207.0" x2="32.2" y2="218.0" style="--i:16"/><line x1="36.0" y1="180.5" x2="22.5" y2="184.2" style="--i:17"/><line x1="36.0" y1="150.0" x2="14.0" y2="150.0" style="--i:18"/><line x1="36.0" y1="119.5" x2="22.5" y2="115.8" style="--i:19"/><line x1="51.3" y1="93.0" x2="32.2" y2="82.0" style="--i:20"/><line x1="66.6" y1="66.6" x2="56.7" y2="56.7" style="--i:21"/><line x1="93.0" y1="51.3" x2="82.0" y2="32.2" style="--i:22"/><line x1="119.5" y1="36.0" x2="115.8" y2="22.5" style="--i:23"/></g>
+      <path class="glyph" d="M150 62 L214 150 L150 238 L86 150 Z M150 96 L190 150 L150 204 L110 150 Z"/>
+      <path class="glyph g2" d="M86 150 H214 M150 62 V238"/>
+      <circle class="core" cx="150" cy="150" r="14"/>
+    </svg>
+    <div class="intro-title"><h1><span style="--i:0">T</span><span style="--i:1">O</span><span style="--i:2">T</span><span style="--i:3">K</span><span style="--i:4">&nbsp;</span><span style="--i:5">R</span><span style="--i:6">E</span><span style="--i:7">C</span><span style="--i:8">O</span><span style="--i:9">M</span><span style="--i:10">P</span></h1><p>Uma nova jornada começa no céu</p></div>
+    <small class="intro-skip">clique para pular</small>
+  </div>
+  <!-- background slideshow -->
+  <div id="bg" aria-hidden="true"></div>
+  <div class="shade" aria-hidden="true"></div>
+  <div class="motes" aria-hidden="true"></div>
+
+  <!-- title bar -->
+  <header class="titlebar" data-tauri-drag-region>
+    <div class="brand" data-tauri-drag-region>
+      <svg class="brand-mark" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2l2.2 4.6L12 22 9.8 6.6z" fill="currentColor"/><path d="M7 7.5h10" stroke="currentColor" stroke-width="1.6"/></svg>
+      <span>TOTK RECOMP</span>
+      <small id="version" data-tauri-drag-region></small>
+    </div>
+    <nav class="tabs" data-tauri-drag-region>
+      <button class="tab active" data-view="home">Início</button>
+      <button class="tab" data-view="install">Instalação</button>
+      <button class="tab" data-view="mods">Mods</button>
+      <button class="tab hidden" data-view="multiplayer" id="tab-mp">Multijogador</button>
+      <button class="tab" data-view="settings">Configurações</button>
+      <button class="tab" data-view="about">Sobre</button>
+    </nav>
+    <div class="win-buttons">
+      <button id="music" class="icon-btn" title="Música">
+        <svg viewBox="0 0 24 24"><path d="M9 18V5l11-2v13" fill="none" stroke="currentColor" stroke-width="1.8"/><circle cx="6.5" cy="18" r="2.5" fill="currentColor"/><circle cx="17.5" cy="16" r="2.5" fill="currentColor"/><path class="mute-line" d="M3 3l18 18" stroke="currentColor" stroke-width="2"/></svg>
+      </button>
+      <button id="min" class="icon-btn" title="Minimizar"><svg viewBox="0 0 24 24"><path d="M5 12h14" stroke="currentColor" stroke-width="1.8"/></svg></button>
+      <button id="max" class="icon-btn" title="Maximizar"><svg viewBox="0 0 24 24"><rect x="5.5" y="5.5" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.6"/></svg></button>
+      <button id="close" class="icon-btn close" title="Fechar"><svg viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18" stroke="currentColor" stroke-width="1.8"/></svg></button>
+    </div>
+  </header>
+
+  <main>
+    <!-- HOME -->
+    <section class="view active" id="view-home">
+      <div class="home">
+        <div class="logo" id="logo">
+          <div class="neutral-logo">
+            <div class="orn"><i></i><u></u><i></i></div>
+            <div class="wordmark"><b>TOTK RECOMP</b><span>Tears of the Kingdom · PC</span></div>
+          </div>
+        </div>
+        <div class="divider"><span></span><i></i><span></span></div>
+        <p class="tagline">Recompilação nativa para PC · Vulkan</p>
+        <button id="play" class="play" disabled>
+          <span class="play-glow"></span>
+          <span class="play-label">Jogar</span>
+        </button>
+        <p id="home-status" class="home-status">Verificando instalação…</p>
+      </div>
+      <div id="updates" class="updates"></div>
+      <div class="dots" id="dots"></div>
+    </section>
+
+    <!-- INSTALL -->
+    <section class="view" id="view-install">
+      <div class="panel wide">
+        <h2>Instalação</h2>
+        <p class="lead">Traduz e compila o jogo a partir dos <b>seus</b> arquivos (base 1.0.0 com a atualização 1.2.1 ou 1.4.3). Roda uma vez; o jogo fica na pasta de instalação.</p>
+        <div class="panel-scroll">
+
+        <!-- the installer release (TotK-Setup): downloaded from GitHub (main.rs download_release) or a folder chosen by hand -->
+        <div class="field">
+          <span>Origem do instalador</span>
+          <div class="seg" id="src-seg"><button data-src="official">Oficial <small>valentderah</small></button><button data-src="alt">Alternativo</button></div>
+          <div class="path hidden" id="src-alt">
+            <input id="src-repo" placeholder="dono/repositório" spellcheck="false" />
+            <input id="src-token" type="password" placeholder="token do GitHub (só para repositório privado)" spellcheck="false" />
+            <button class="ghost" id="src-save">Salvar</button>
+          </div>
+        </div>
+        <label class="field">
+          <span>Instalador <small id="release-version"></small></span>
+          <div class="path">
+            <select id="rel-list"><option value="">Buscando versões…</option></select>
+            <input id="release-path" placeholder="nenhum instalador baixado" title="A pasta do instalador em uso" readonly />
+            <button class="gold" id="rel-get">Baixar</button>
+            <button class="ghost" id="pick-release" title="Usar uma pasta TotK-Setup já descompactada">Pasta…</button>
+          </div>
+          <div class="bar dl-bar idle hidden" id="dl-bar"><div id="dl-fill"></div></div>
+          <small id="dl-status"></small>
+        </label>
+
+        <label class="field">
+          <span>Pasta de instalação <small id="home-free"></small></span>
+          <div class="path"><input id="home-path" readonly /><button class="ghost" id="pick-home">Alterar</button></div>
+        </label>
+
+        <!-- the game files: needed for a first install; a folder with totk-install.json resumes or updates without them -->
+        <p class="hint hidden" id="inputs-known"></p>
+        <div class="grid2" id="inputs">
+          <label class="field">
+            <span>Jogo base (NSP ou XCI)</span>
+            <div class="path"><input id="in-base" readonly /><button class="ghost" data-pick="base">Escolher</button></div>
+          </label>
+          <label class="field">
+            <span>Atualização 1.2.1 ou 1.4.3 (NSP)</span>
+            <div class="path"><input id="in-update" readonly /><button class="ghost" data-pick="update">Escolher</button></div>
+          </label>
+          <label class="field">
+            <span>prod.keys</span>
+            <div class="path"><input id="in-keys" readonly /><button class="ghost" data-pick="keys">Escolher</button></div>
+          </label>
+          <label class="field" id="in-lang-field">
+            <span>Idioma do jogo</span>
+            <select id="in-lang"></select>
+          </label>
+        </div>
+        <div class="actions left"><button class="ghost small" id="find-files">Procurar os arquivos numa pasta…</button></div>
+        <p class="hint">As chaves são lidas no lugar pelo instalador: o conteúdo delas nunca é mostrado, copiado nem guardado.</p>
+
+        <div class="row">
+          <div class="actions">
+            <button id="build" class="gold">Instalar / Atualizar</button>
+            <button id="cancel" class="ghost" disabled>Cancelar</button>
+          </div>
+        </div>
+
+        <div class="progress-block">
+          <div class="progress-head">
+            <span id="build-phase">Parado</span>
+            <span id="build-pct">0%</span>
+          </div>
+          <div class="bar"><div id="bar-fill"></div></div>
+          <div class="progress-sub"><span id="build-activity">&nbsp;</span><span id="build-eta"></span></div>
+        </div>
+
+        <ol class="steps" id="steps"></ol>
+
+        <details class="log">
+          <summary>Registro detalhado</summary>
+          <pre id="log"></pre>
+        </details>
+        </div>
+      </div>
+    </section>
+
+    <!-- MODS: <install>/mods/<name>/romfs (main.rs mods_*, mods.py) -->
+    <section class="view" id="view-mods">
+      <div class="panel wide">
+        <h2>Mods</h2>
+        <p class="lead">Mods no formato de emulador (um <code>.zip</code> ou uma pasta com <code>romfs</code> dentro). O launcher confere, converte quando o mod é de outra versão do jogo e junta os mods ligados, sem tocar nos seus arquivos.</p>
+        <div class="panel-scroll">
+        <div class="mod-toolbar">
+          <button class="gold" id="mod-add-zip">+ Adicionar mod (.zip)</button>
+          <button class="ghost" id="mod-add-dir">Pasta…</button>
+          <span class="grow"></span>
+          <button class="icon-btn" data-open="mods" title="Abrir a pasta de mods"><svg viewBox="0 0 24 24"><path d="M3 6.5h6l2 2h10v10.5H3z" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"/></svg></button>
+          <button class="icon-btn" id="mod-refresh" title="Atualizar lista"><svg viewBox="0 0 24 24"><path d="M19 8a8 8 0 1 0 1 5" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/><path d="M20 3v5h-5" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/></svg></button>
+        </div>
+        <div class="mods-progress hidden" id="mods-progress"><div class="bar dl-bar"><div id="mods-fill"></div></div></div>
+        <p class="hint" id="mods-status"></p>
+        <div class="mod-list" id="mods-list"></div>
+        <p class="hint small-print">Dois mods mexendo no mesmo arquivo: vale o que está mais acima (setas). Mods de código (<code>exefs</code>) não são aceitos pelo recomp.</p>
+        </div>
+      </div>
+    </section>
+
+    <!-- MULTIPLAYER: shown when the release has the room server (main.rs status.multiplayer, room.rs). Hosting runs the
+         release's tools/mp_server.py; joining writes the mp_* keys of totk.ini, which the game reads live. -->
+    <section class="view" id="view-multiplayer">
+      <div class="panel wide">
+        <h2>Multijogador</h2>
+        <p class="lead">Até quatro jogadores, cada um no seu mundo, como os quatro Links de <b>Four Swords</b>: progresso, conquistas, voz e chat compartilhados, e cada amigo aparece no seu jogo como um Link da cor dele.</p>
+        <div class="panel-scroll">
+        <div class="mp-links" id="mp-links">
+          <div class="mp-link" style="--c:#5bcc54"><svg viewBox="0 0 40 46" aria-hidden="true"><path d="M3 3h34v17c0 11-8 18-17 23C11 38 3 31 3 20z"/><path class="tri" d="M20 13l7 12H13z"/></svg><b>Verde</b><small id="mp-slot-0">livre</small></div>
+          <div class="mp-link" style="--c:#ee4f45"><svg viewBox="0 0 40 46" aria-hidden="true"><path d="M3 3h34v17c0 11-8 18-17 23C11 38 3 31 3 20z"/><path class="tri" d="M20 13l7 12H13z"/></svg><b>Vermelho</b><small id="mp-slot-1">livre</small></div>
+          <div class="mp-link" style="--c:#5287fa"><svg viewBox="0 0 40 46" aria-hidden="true"><path d="M3 3h34v17c0 11-8 18-17 23C11 38 3 31 3 20z"/><path class="tri" d="M20 13l7 12H13z"/></svg><b>Azul</b><small id="mp-slot-2">livre</small></div>
+          <div class="mp-link" style="--c:#b36bed"><svg viewBox="0 0 40 46" aria-hidden="true"><path d="M3 3h34v17c0 11-8 18-17 23C11 38 3 31 3 20z"/><path class="tri" d="M20 13l7 12H13z"/></svg><b>Roxo</b><small id="mp-slot-3">livre</small></div>
+        </div>
+        <div class="grid2 mp-cards">
+          <div class="mp-card" id="mp-host">
+            <h3>Hospedar uma sala</h3>
+            <p class="hint">Abra a sala aqui e passe um dos endereços abaixo para os amigos. Ela fica aberta enquanto o launcher estiver aberto.</p>
+            <label class="field"><span>Nome da sala</span><input id="mp-room-name" placeholder="Sala de Hyrule" maxlength="40" spellcheck="false" /></label>
+            <div class="grid2">
+              <label class="field"><span>Porta</span><input id="mp-port" type="number" min="1024" max="65535" value="5577" /></label>
+              <label class="field"><span>Senha <small>(opcional)</small></span><input id="mp-room-pass" type="password" maxlength="40" spellcheck="false" /></label>
+            </div>
+            <div class="actions left">
+              <button class="gold" id="mp-open">Abrir sala</button>
+              <button class="ghost hidden" id="mp-close">Fechar sala</button>
+              <button class="ghost hidden" id="mp-join-own" title="Coloca o endereço desta sala em Entrar numa sala">Entrar nela também</button>
+            </div>
+            <p class="mp-state" id="mp-host-state"><i></i><span>Sala fechada</span></p>
+            <div class="mp-addresses" id="mp-addresses"></div>
+            <details class="log"><summary>Registro da sala</summary><pre id="mp-log"></pre></details>
+          </div>
+          <div class="mp-card" id="mp-join">
+            <h3>Entrar numa sala</h3>
+            <p class="hint">O jogo lê estes campos na hora: dá para mudar com ele aberto.</p>
+            <label class="field"><span>Seu nome</span><input data-ini="mp_name" maxlength="24" placeholder="Link" spellcheck="false" /></label>
+            <label class="field"><span>Endereço da sala <small>(IP:porta, o anfitrião passa)</small></span><input id="mp-server" data-ini="mp_server" placeholder="192.168.0.10:5577" spellcheck="false" /></label>
+            <label class="field"><span>Senha da sala</span><input data-ini="mp_password" type="password" spellcheck="false" /></label>
+            <label class="toggle"><input type="checkbox" data-ini="mp" data-on="1" data-off="" /><span class="knob"></span><div><b>Entrar na sala</b><small>O jogo entra sozinho quando estiver aberto (depois da Ilha do Céu) e volta se a conexão cair.</small></div></label>
+            <div class="actions left"><button class="ghost" id="mp-test">Testar conexão</button></div>
+            <p class="mp-state" id="mp-test-state"><i></i><span>&nbsp;</span></p>
+          </div>
+        </div>
+        <div class="mp-card mp-tips">
+          <h3>Como funciona</h3>
+          <ul>
+            <li><b>Na mesma casa:</b> use o endereço marcado <em>Rede de casa</em>.</li>
+            <li><b>Longe:</b> todos instalam a mesma VPN gratuita (<b>Radmin VPN</b>, <b>Tailscale</b> ou <b>ZeroTier</b>) e entram na mesma rede dela; use o endereço daquela VPN.</li>
+            <li>O multijogador abre quando o Link acorda na <b>Grande Ilha do Céu</b>, depois do começo embaixo do castelo.</li>
+            <li>No jogo: <kbd>F1</kbd> → aba Multijogador. <kbd>T</kbd> abre o chat, <kbd>V</kbd> fala (segure), <kbd>G</kbd> marca onde você está.</li>
+            <li>Na primeira vez o Windows pode perguntar sobre o Python no firewall: permita em redes privadas.</li>
+          </ul>
+        </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- SETTINGS: totk.ini (main.rs read_ini / write_ini; keys as totk.ini.example) -->
+    <section class="view" id="view-settings">
+      <div class="panel wide">
+        <h2>Configurações</h2>
+        <div class="panel-scroll split">
+        <div class="settings">
+          <nav class="set-nav">
+            <button class="active" data-set="display">Exibição</button>
+            <button data-set="game">Jogo</button>
+            <button data-set="control">Controles</button>
+            <button data-set="launcher">Launcher</button>
+            <button data-set="advanced">Avançado</button>
+          </nav>
+          <div class="set-body">
+          <p class="hint" id="ini-note"></p>
+          <div class="set-page active" id="set-display">
+            <h3>Exibição</h3>
+            <div class="presets" id="presets">
+              <button class="preset" data-preset="perf"><b>Desempenho</b><small>1080p · cena a 67%</small></button>
+              <button class="preset" data-preset="balanced"><b>Equilibrado</b><small>1080p · escala do jogo</small></button>
+              <button class="preset" data-preset="quality"><b>Qualidade</b><small>1440p · cena a 100%</small></button>
+              <button class="preset" data-preset="ultra"><b>Ultra</b><small>4K · cena a 100% · GPU forte</small></button>
+            </div>
+            <label class="toggle"><input type="checkbox" data-ini="fullscreen" data-on="1" data-off="" /><span class="knob"></span><div><b>Tela cheia</b><small>Janela sem borda sobre o monitor. <kbd>F11</kbd> alterna durante o jogo.</small></div></label>
+            <div class="grid2">
+              <label class="field">
+                <span>Tamanho da janela</span>
+                <select data-ini="window_size" data-default="1920x1080">
+                  <option value="1280x720">1280×720</option>
+                  <option value="1600x900">1600×900</option>
+                  <option value="1920x1080">1920×1080</option>
+                  <option value="2560x1440">2560×1440</option>
+                  <option value="3840x2160">3840×2160</option>
+                </select>
+              </label>
+              <label class="field">
+                <span>Resolução do jogo <small>(ao abrir)</small></span>
+                <select data-ini="output_res" data-default="1920x1080">
+                  <option value="1280x720">720p (1280×720)</option>
+                  <option value="1600x900">900p (1600×900)</option>
+                  <option value="1920x1080">1080p (1920×1080)</option>
+                  <option value="2560x1440">1440p (2560×1440)</option>
+                  <option value="3200x1800">1800p (3200×1800)</option>
+                  <option value="3840x2160">2160p · 4K (3840×2160)</option>
+                </select>
+              </label>
+              <label class="field">
+                <span>Escala da cena 3D <small>(ao abrir)</small></span>
+                <select data-ini="render_scale" data-default="game">
+                  <option value="game">Do jogo (5/6)</option>
+                  <option value="50">50%</option>
+                  <option value="67">67%</option>
+                  <option value="75">75%</option>
+                  <option value="100">100%</option>
+                  <option value="125">125% · antisserrilhado</option>
+                  <option value="150">150% · antisserrilhado</option>
+                  <option value="200">200% · antisserrilhado</option>
+                </select>
+              </label>
+              <label class="field">
+                <span>Ampliação para a janela</span>
+                <select data-ini="upscaler" data-default="fsr">
+                  <option value="fsr">AMD FSR 1</option>
+                  <option value="bilinear">Bilinear</option>
+                </select>
+              </label>
+              <label class="field">
+                <span>Nitidez do FSR: <b id="sharp-val"></b></span>
+                <input type="range" min="0" max="100" step="5" data-ini="sharpness" data-default="80" data-label="#sharp-val" data-unit="%" />
+              </label>
+              <label class="field">
+                <span>Sincronia vertical</span>
+                <select data-ini="vk_present" data-default="mailbox">
+                  <option value="mailbox">Mailbox (sem tearing, baixa latência)</option>
+                  <option value="fifo">VSync (fifo)</option>
+                  <option value="immediate">Desligada (immediate)</option>
+                </select>
+              </label>
+              <label class="field">
+                <span>Painel de desempenho <small>(<kbd>F10</kbd>)</small></span>
+                <select data-ini="perf_overlay" data-default="off">
+                  <option value="off">Desligado</option>
+                  <option value="fps">FPS</option>
+                  <option value="full">Completo</option>
+                </select>
+              </label>
+            </div>
+          </div>
+          <div class="set-page" id="set-game">
+            <h3>Jogo</h3>
+            <div class="grid2">
+              <label class="field">
+                <span>Limite de quadros</span>
+                <select data-ini="fps_limit" data-default="60">
+                  <option value="30">30</option>
+                  <option value="60">60</option>
+                  <option value="90">90 · experimental</option>
+                  <option value="120">120 · experimental</option>
+                  <option value="144">144 · experimental</option>
+                  <option value="display">Taxa do monitor · experimental</option>
+                </select>
+              </label>
+              <label class="field">
+                <span>Idioma do jogo <small>(ao abrir)</small></span>
+                <select data-ini="lang" id="set-game-lang"></select>
+                <small id="game-lang-note" class="ok-note"></small>
+              </label>
+              <label class="field">
+                <span>Volume: <b id="vol-val"></b></span>
+                <input type="range" min="0" max="100" step="5" data-ini="volume" data-default="100" data-label="#vol-val" data-unit="%" />
+              </label>
+            </div>
+            <label class="toggle"><input type="checkbox" data-ini="operation_mode" data-on="handheld" data-off="" /><span class="knob"></span><div><b>Modo portátil</b><small>O jogo se comporta como no Switch fora da base: resolução interna menor. Vale ao abrir.</small></div></label>
+          </div>
+          <div class="set-page" id="set-control">
+            <h3>Controle de jogo</h3>
+            <p class="hint">Qualquer controle que o sistema reconheça (Xbox, PlayStation, Switch Pro, 8BitDo).</p>
+            <div class="grid2">
+              <label class="field">
+                <span>Layout dos botões</span>
+                <select data-ini="pad_layout" data-default="auto">
+                  <option value="auto">Automático (pelas letras do controle)</option>
+                  <option value="nintendo">Nintendo (A à direita)</option>
+                  <option value="xbox">Xbox (A embaixo)</option>
+                  <option value="xbox_prompts">Ícones Xbox (A à direita)</option>
+                  <option value="playstation">PlayStation (X confirma, ícones do PS)</option>
+                </select>
+              </label>
+              <label class="field">
+                <span>Força da vibração: <b id="rumble-val"></b></span>
+                <input type="range" min="0" max="300" step="10" data-ini="rumble_strength" data-default="130" data-label="#rumble-val" data-unit="%" />
+              </label>
+            </div>
+            <label class="toggle"><input type="checkbox" data-ini="motion" data-on="" data-off="0" /><span class="knob"></span><div><b>Giroscópio</b><small>Mira e quebra-cabeças por movimento, com controles que têm sensor (DualSense, Switch Pro).</small></div></label>
+            <label class="toggle"><input type="checkbox" data-ini="rumble_triggers" data-on="1" data-off="" /><span class="knob"></span><div><b>Vibração nos gatilhos</b><small>Usa os motores dos gatilhos de um controle de Xbox.</small></div></label>
+
+            <h3 class="mt">Teclado e mouse</h3>
+            <label class="field">
+              <span>Sensibilidade da câmera com o mouse: <b id="mouse-val"></b> <small>(0 desliga a câmera com o mouse)</small></span>
+              <input type="range" min="0" max="10" step="0.1" data-ini="mouse_sens" data-default="1" data-label="#mouse-val" data-unit="×" />
+            </label>
+            <p class="hint">Clique num campo e aperte a tecla ou o botão do mouse. Clique fora para cancelar; <b>×</b> apaga. Os botões do controle ficam como estão (o menu do jogo, <kbd>F1</kbd>, também remapeia o controle).</p>
+            <div class="bindings" id="bindings"></div>
+            <div class="keys-foot">
+              <div class="fkeys">
+                <span class="hint">No jogo</span>
+                <ul>
+                  <li><kbd>F1</kbd> Menu de configurações</li>
+                  <li><kbd>F10</kbd> Painel de desempenho</li>
+                  <li><kbd>F11</kbd> Tela cheia</li>
+                  <li><kbd>Esc</kbd> Soltar o cursor</li>
+                </ul>
+              </div>
+              <button class="ghost small" id="keys-reset">Restaurar padrão</button>
+            </div>
+          </div>
+          <div class="set-page" id="set-launcher">
+            <h3>Launcher</h3>
+            <label class="field">
+              <span>Idioma</span>
+              <select id="set-lang">
+                <option value="pt">Português (Brasil)</option>
+                <option value="en">English</option>
+              </select>
+            </label>
+            <label class="toggle"><input type="checkbox" id="set-intro" /><span class="knob"></span><div><b>Abertura animada</b><small>A animação ao abrir o launcher (um clique ou tecla pula).</small></div></label>
+            <label class="toggle"><input type="checkbox" id="set-music" /><span class="knob"></span><div><b>Música de fundo</b><small>Toca no launcher; para quando o jogo abre. Use sua própria música e imagens: <code>music.mp3</code>, <code>bg1.jpg</code>…, <code>logo.png</code> e <code>loading.jpg</code> na pasta <code>launcher-art</code> (botão abaixo).</small></div></label>
+            <label class="field">
+              <span>Volume da música</span>
+              <input type="range" id="set-volume" min="0" max="100" />
+            </label>
+            <label class="toggle"><input type="checkbox" id="set-close" /><span class="knob"></span><div><b>Fechar o launcher ao jogar</b><small>Desligado, o launcher volta quando o jogo fecha (e mostra o erro se ele parar).</small></div></label>
+            <div class="actions left"><button class="ghost" data-open="launcher-art">Arte do launcher</button><button class="gold" data-check-updates>Buscar atualizações</button></div>
+            <p class="hint update-result"></p>
+          </div>
+          <div class="set-page" id="set-advanced">
+            <h3>Avançado</h3>
+            <label class="field">
+              <span>Outras chaves do <code>totk.ini</code> (<code>chave = valor</code>, uma por linha; a lista completa está no <code>totk.ini.example</code>)</span>
+              <textarea id="set-extra" rows="5" spellcheck="false" placeholder="replay_async = 1"></textarea>
+            </label>
+            <div class="actions left">
+              <button class="ghost" data-open=".">Pasta do jogo</button>
+              <button class="ghost" data-open="profile">Saves</button>
+              <button class="ghost" data-open="logs">Logs</button>
+              <button class="ghost" data-open="totk.ini">totk.ini</button>
+            </div>
+          </div>
+          </div>
+        </div>
+        <p class="saved" id="saved">Salvo</p>
+        </div>
+      </div>
+    </section>
+
+    <!-- ABOUT -->
+    <section class="view" id="view-about">
+      <div class="panel wide about">
+        <h2>Sobre</h2>
+        <p class="lead"><b>TotK Recomp</b> é uma recompilação estática não oficial de <i>The Legend of Zelda: Tears of the Kingdom</i> para Windows x86-64. Não é um emulador: o código ARM64 do jogo é traduzido para C e compilado no seu PC, e o sistema do Switch e a API gráfica NVN são substituídos por implementações próprias sobre Vulkan.</p>
+        <div class="panel-scroll">
+
+        <div class="hero-credit">
+          <div class="hero-mark"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2l2.2 4.6L12 22 9.8 6.6z" fill="currentColor"/><path d="M7 7.5h10" stroke="currentColor" stroke-width="1.6"/></svg></div>
+          <div class="hero-text">
+            <small>Criador e mantenedor do recomp</small>
+            <b>valentderah</b>
+            <span>A recompilação, o runtime, o renderizador Vulkan e o instalador são o projeto TotK Recomp.</span>
+          </div>
+          <button class="gold" data-url="https://github.com/valentderah/totk-pc-recomp">Ver projeto</button>
+        </div>
+
+        <h3 class="mt">Construído sobre</h3>
+        <div class="credits">
+          <div><b>LAS Recomp</b><span>Base do lifter ARM64 → C</span></div>
+          <div><b>MacNativeGames</b><span>Camada NVN e lista de shaders (MIT)</span></div>
+          <div><b>d2r-mobile · nxnative</b><span>Partes do runtime Horizon</span></div>
+          <div><b>SavageWindRecomp</b><span>Técnicas de recomp usadas como referência</span></div>
+          <div><b>Ryujinx</b><span>Tradutor de shaders Maxwell → SPIR-V (MIT)</span></div>
+          <div><b>deko3d · hactool</b><span>Referência da GPU · extração de NSP/XCI</span></div>
+          <div><b>SDL3 · Dear ImGui · AMD FSR 1</b><span>Janela, controles e áudio · menu do jogo · ampliação</span></div>
+          <div><b>Switchbrew</b><span>Documentação do Switch e a comunidade homebrew</span></div>
+        </div>
+
+        <h3 class="mt">Este fork e o launcher</h3>
+        <p class="fork">Por <b>arnaldolima1</b>, sobre o projeto do valentderah; o launcher veio do fork do UltraTears:</p>
+        <ul class="fork-list">
+          <li><b>Instalação guiada</b>: baixa o instalador do GitHub, verifica e roda com barra de progresso; atualizações mais rápidas, reaproveitando o que não mudou</li>
+          <li><b>Configurações</b> do <code>totk.ini</code> com remapeamento de teclas e presets de qualidade</li>
+          <li><b>Mods</b> no formato de emulador, juntados e verificados para o recomp</li>
+          <li><b>Conquistas</b>: 64 conquistas lidas do progresso do seu save, aviso com som, troféu de Platina e o Editor de Conquistas para criar as suas</li>
+          <li><b>Ícones do PlayStation</b> (✕ ○ □ △) e <b>DualSense</b> com gatilhos adaptáveis e barra de luz</li>
+          <li><b>Português do Brasil</b> no menu do jogo, com visual novo, câmera do mouse mais suave e janela sem borda</li>
+          <li>Controle navega no launcher, música e arte personalizáveis</li>
+        </ul>
+
+        <p class="versions" id="about-versions"></p>
+        <div class="actions left"><button class="gold" data-check-updates>Buscar atualizações</button></div>
+        <p class="hint update-result"></p>
+        <div class="legal">
+          <p>O código do TotK Recomp é MIT; cada componente de terceiros mantém sua licença.</p>
+          <p>Nada do jogo vem com o recomp: tudo é gerado no seu PC a partir do seu próprio dump e deve ficar aqui. Não afiliado nem endossado pela Nintendo. <i>The Legend of Zelda</i> e <i>Tears of the Kingdom</i> são marcas da Nintendo.</p>
+        </div>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <!-- transition to the game -->
+  <div id="transition" aria-hidden="true">
+    <div class="t-bg"></div>
+    <div class="t-emblem"><img id="t-img" alt="" hidden /><div class="t-neutral" id="t-neutral"><div class="t-word"><div class="orn"><i></i><u></u><i></i></div><div class="wordmark"><b>TOTK RECOMP</b><span>Tears of the Kingdom · PC</span></div><div class="orn"><i></i><u></u><i></i></div></div></div></div>
+    <div class="t-text"><span id="t-msg">Uma nova jornada começa no céu</span><span class="t-dots"><i></i><i></i><i></i></span></div>
+  </div>
+
+  <!-- dialog -->
+  <div id="dialog" class="dialog hidden" role="dialog">
+    <div class="dialog-box">
+      <h3 id="dialog-title"></h3>
+      <pre id="dialog-body"></pre>
+      <div class="actions"><button class="ghost" id="dialog-log">Abrir log</button><button class="ghost hidden" id="dialog-cancel">Cancelar</button><button class="gold" id="dialog-ok">OK</button></div>
+    </div>
+  </div>
+
+  <audio id="bgm" loop preload="auto"></audio>
+</body>
+</html>
