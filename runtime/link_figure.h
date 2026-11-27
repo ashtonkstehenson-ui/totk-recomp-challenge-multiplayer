@@ -88,11 +88,12 @@ void link_figure_pose(const LinkFigure *f, int anim, float frame, float *out);
 int link_figure_find(const LinkFigure *f, const char *name);   // the animation of that name, -1 none
 // The figure dressed in a friend's worn pieces (head, upper, lower actor names, Armor_001_Upper; "" none) from
 // <profile>/link-armor.bin: the base figure's skeleton and animations with the pieces' meshes and an atlas of their
-// own (2048 x 1024); the base figure when none are named or there is no library. Kept for the session (up to 8 at a time).
+// own; the base figure when none are named or there is no library.
 const LinkFigure *link_figure_dressed(const char look[3][48]);
 // The same carrying gear (LF_GEAR_* actor names, Weapon_Sword_168; "" none): each item's model from the library on
-// bones of its own (LinkFigure gear_bone0), in the hand when the body pose has no place for it. The atlas is 2048 x 1536.
-const LinkFigure *link_figure_dressed_gear(const char look[3][48], const char gear[LF_GEAR][48]);
+// bones of its own (LinkFigure gear_bone0), in the hand when the body pose has no place for it.
+// An overlay figure uses material colours, and its allocation remains valid until the next overlay lookup.
+const LinkFigure *link_figure_dressed_gear(const char look[3][48], const char gear[LF_GEAR][48], int overlay);
 // The model an item's actor shows (Weapon_Sword_103.Weapon_Sword_103 for Weapon_Sword_168), from the library, and
 // how many palette entries its vertices use (*entries, up to LF_GEAR_BONES); 0 none.
 int link_figure_gear_model(const char *actor, char out[48], int *entries);

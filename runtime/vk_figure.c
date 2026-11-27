@@ -13,7 +13,7 @@
 //
 // The figure's vertices go to the GPU in view space (positions and smooth normals, computed here), its triangle
 // corners once (vertex index, colour word, atlas place), its atlas once as an sRGB image with mipmaps.
-// TOTK_FIGURE_GBUF=0 leaves the figures to the overlay.
+// Game 1.2.1 uses the overlay by default. TOTK_FIGURE_GBUF overrides the choice.
 #include <math.h>
 #include <stdint.h>
 #include <stdlib.h>
@@ -44,7 +44,8 @@ int gfx_figures_wanted(void) {
     static int on = -1;
     if (on < 0) {
         const char *v = cfg_get("TOTK_FIGURE_GBUF");
-        on = !(v && *v == '0');
+        on = v ? *v != '0' : rt_game_version != 121;
+        if (!on) rt_log("figure: drawing multiplayer avatars through the overlay");
     }
     return on && !__atomic_load_n(&failed, __ATOMIC_RELAXED) && link_figure() != NULL;
 }

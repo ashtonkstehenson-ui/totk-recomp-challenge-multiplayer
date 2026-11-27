@@ -631,7 +631,7 @@ int link_figure_gear_model(const char *actor, char out[48], int *entries) {
 
 const LinkFigure *link_figure_dressed(const char look[3][48]) {
     static const char none[LF_GEAR][48];
-    return link_figure_dressed_gear(look, none);
+    return link_figure_dressed_gear(look, none, 0);
 }
 
 // The gear's bones (LinkFigure gear_bone0): appended to the skeleton, each under the bone the game holds the item by
@@ -658,20 +658,28 @@ static int add_gear_bones(LinkFigure *f) {
     return 1;
 }
 
-const LinkFigure *link_figure_dressed_gear(const char look[3][48], const char gear[LF_GEAR][48]) {
+static void free_dressed_figure(LinkFigure *f) {
+    if (f->gear_bone0) {
+        free(f->parent), free(f->bind), free(f->inv_bind), free(f->bone_names);
+    }
+    free(f->verts), free(f->skin), free(f->tris), free(f->cls);
+    free(f->uvs), free(f->normals), free(f->albedo), free(f);
+}
+
+const LinkFigure *link_figure_dressed_gear(const char look[3][48], const char gear[LF_GEAR][48], int overlay) {
     const LinkFigure *base = link_figure();
     int any = look[0][0] || look[1][0] || look[2][0];
     for (int g = 0; g < LF_GEAR; g++) any |= gear[g][0] != 0;
     if (!base || !base->parent || !any || !lib_load()) return base;
-    static struct {
-        char key[3 + LF_GEAR][48];
-        LinkFigure *fig;
-    } cache[DRESS_CACHE];
-    static int ncache, next;
+    static struct DressCache {
+        struct { char key[3 + LF_GEAR][48]; LinkFigure *fig; } entries[DRESS_CACHE];
+        int count, next;
+    } caches[2];
+    struct DressCache *cache = &caches[overlay != 0];
     char key[3 + LF_GEAR][48];
     memcpy(key, look, 3 * 48), memcpy(key + 3, gear, LF_GEAR * 48);
-    for (int i = 0; i < ncache; i++)
-        if (!memcmp(cache[i].key, key, sizeof key)) return cache[i].fig;
+    for (int i = 0; i < cache->count; i++)
+        if (!memcmp(cache->entries[i].key, key, sizeof key)) return cache->entries[i].fig;
     // the pieces worn, a bare one where none (the ponytail, the chest's strap, the underwear), as the game wears them
     static const char *const bare[3] = {"Armor_999_Head", "Armor_Default_Upper", "Armor_Default_Lower"};
     const ArmorPiece *worn[3];
@@ -692,9 +700,10 @@ const LinkFigure *link_figure_dressed_gear(const char look[3][48], const char ge
     *f = *base;   // the skeleton and the animations are the base figure's
     if (!add_gear_bones(f)) f->gear_bone0 = 0;
     f->verts = malloc(12ull * nv), f->skin = malloc(16ull * nv), f->tris = malloc(12ull * nt), f->cls = malloc(nt);
-    f->uvs = malloc(24ull * nt), f->normals = malloc(12ull * nt), f->albedo = calloc(1, 4ull * DRESS_W * DRESS_H);
-    if (!f->verts || !f->skin || !f->tris || !f->cls || !f->uvs || !f->normals || !f->albedo) {
-        free(f->verts), free(f->skin), free(f->tris), free(f->cls), free(f->uvs), free(f->normals), free(f->albedo), free(f);
+    f->uvs = malloc(24ull * nt), f->normals = malloc(12ull * nt);
+    f->albedo = overlay ? NULL : calloc(1, 4ull * DRESS_W * DRESS_H);
+    if (!f->verts || !f->skin || !f->tris || !f->cls || !f->uvs || !f->normals || (!overlay && !f->albedo)) {
+        free_dressed_figure(f);
         return base;
     }
     // the atlas: Link's model's 1024 on the left, then the head, upper and lower 512 each in the right half's
@@ -734,19 +743,22 @@ const LinkFigure *link_figure_dressed_gear(const char look[3][48], const char ge
             }
             f->cls[o] = a->cls[i];
         }
-        const uint8_t *px = lib_atlas(a);
-        for (uint32_t r = 0; px && r < side; r++)
-            memcpy(f->albedo + 4ull * ((uint64_t)(place[k][1] + r) * DRESS_W + place[k][0]), px + 4ull * r * a->side, 4ull * side);
+        if (f->albedo) {
+            const uint8_t *px = lib_atlas(a);
+            for (uint32_t r = 0; px && r < side; r++)
+                memcpy(f->albedo + 4ull * ((uint64_t)(place[k][1] + r) * DRESS_W + place[k][0]), px + 4ull * r * a->side, 4ull * side);
+        }
         v0 += a->nverts, t0 += kept;
     }
     nt = t0;
     f->nverts = nv, f->ntris = nt, f->atlas_side = DRESS_W, f->atlas_rows = DRESS_H;
-    f->atlas = f->albedo;   // the overlay draws the base figure
+    f->atlas = f->albedo;
     face_normals(f, nv, nt);
-    // a slot reused: its old figure stays (the renderer may still hold it this frame), at most DRESS_CACHE kept
-    int slot = ncache < DRESS_CACHE ? ncache++ : next++ % DRESS_CACHE;
-    memcpy(cache[slot].key, key, sizeof cache[slot].key);
-    cache[slot].fig = f;
+    int slot = cache->count < DRESS_CACHE ? cache->count++ : cache->next++ % DRESS_CACHE;
+    // The overlay copies the vertices into its draw list before it moves on to another figure.
+    if (overlay && cache->entries[slot].fig) free_dressed_figure(cache->entries[slot].fig);
+    memcpy(cache->entries[slot].key, key, sizeof cache->entries[slot].key);
+    cache->entries[slot].fig = f;
     rt_log("link armor: dressed a figure in '%s' '%s' '%s' carrying '%s' '%s' '%s' '%s' (%u triangles)", look[0], look[1],
            look[2], gear[0], gear[1], gear[2], gear[3], nt);
     return f;

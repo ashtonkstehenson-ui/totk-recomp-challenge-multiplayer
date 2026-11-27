@@ -60,10 +60,10 @@ space. Nothing is encrypted or authenticated beyond the room's password: rooms a
 | game | `CHAT` | text |
 | game | `ACH` | achievement id, name, rarity |
 | game | `VOICE` | an Opus frame, base64 (20 ms of 48 kHz mono) |
-| game | `POS` | x, y, z: the player's position in metres (centimetres given), yaw: the way Link faces (radians from +z towards +x, empty when unread), t: the game's clock in ms, anim: the animation Link plays (1.4.3, empty when unread), quat, sfx, body: his real body pose (1.4.3, base64url, empty when unread), gear: what he carries (1.4.3, per item `actor@bone:entries`, `|` between items); while moving, turning or changing animation, else each second (one each 50 ms at most) |
+| game | `POS` | x, y, z: the player's position in metres (centimetres given), yaw: the way Link faces (radians from +z towards +x, empty when unread), t: the game's clock in ms, anim: the animation Link plays (1.2.1 and 1.4.3, empty when unread), quat, sfx, body: his real body pose (1.2.1 and 1.4.3, base64url, empty when unread), gear: what he carries (1.2.1 and 1.4.3, per item `actor@bone:entries`, `|` between items); while moving, turning or changing animation, else each second (one each 50 ms at most) |
 | game | `DUEL` | `1` or `0`: the duel on or off in this game |
 | game | `MARK` | x, y, z: a marker where the player stands |
-| game | `ACT` | `item`, actor: an item Link got for the first time (1.4.3, its `IsGet.<actor>` flag); `quest`, quest, step, the step it left: a quest's step changed (1.4.3, its `Step_<quest>` enum); `hit`, attacker, quarter hearts / `duel`, attacker / `block`, attacker: a friend's duel strike hit, won or was stopped by the shield; a few a second at most |
+| game | `ACT` | `item`, actor: an item Link got for the first time (1.2.1 and 1.4.3, its `IsGet.<actor>` flag); `quest`, quest, step, the step it left: a quest's step changed (1.2.1 and 1.4.3, its `Step_<quest>` enum); `hit`, attacker, quarter hearts / `duel`, attacker / `block`, attacker: a friend's duel strike hit, won or was stopped by the shield; a few a second at most |
 | game | `QUESTS` | quest:step pairs of numbers, comma-separated: the quests under way or done (their place in `profile/quests.tsv`, the step's place among NotReady, the quest's steps, Complete); when it changes, every 2 s at most |
 | game | `PING` | (every 2 s: the round trip to its `PONG` is the ping shown over the friends' list; the room drops a game silent for 120 s) |
 | room | `WELCOME` | protocol, room name |
@@ -120,7 +120,7 @@ last step for at most 200 ms, then stands. Both the game and the room turn Nagle
 it a small line waits until the one before is acknowledged, which Windows delays up to 200 ms, and positions and voice
 frames would come in bursts.
 
-On 1.4.3 a `POS` line also carries what Link does, read from the game (all `runtime/frame_rate.c`, found with the
+On 1.2.1 and 1.4.3 a `POS` line carries what Link does, read from the game (see `runtime/frame_rate.c` and the
 research probe `runtime/anim_probe.c`, `TOTK_ANIM_PROBE`):
 
 - his whole rotation as a quaternion (`game_player_quat`, the actor's 3x3 at +0x2c0): a back flip or a side jump turns
@@ -129,7 +129,7 @@ research probe `runtime/anim_probe.c`, `TOTK_ANIM_PROBE`):
   its first slot's FSKA at +0x80 (blended layers follow every 0xb0) and that slot's frame at +0x58. The game starts some
   animations past their first frame and plays them at its own pace, so the figure plays the frames the friend's game
   shows rather than counting its own;
-- the voice clips he starts (`game_player_voices`): his sound link handles, four a block in blocks reached from
+- the voice clips he starts on 1.4.3 (`game_player_voices`): his sound link handles, four a block in blocks reached from
   +0x608, point at the asset calls of the game's `SLink2` file, whose key names are the clips of `Player_Voice`
   (`PV000_02`);
 - his body as the game draws it (`game_player_body`): the model unit `[actor+0x238]` holds the body's model
@@ -242,6 +242,10 @@ minutes. The player cards show each friend's layer and distance. Two multiplayer
 30 m in the same layer) and markers.
 
 ## Figures
+
+On 1.2.1, remote avatars use the overlay by default. It draws Link and carried equipment with material colours
+and a ground shadow. On 1.4.3, the G-buffer renderer remains the default. Both paths use the same room position
+and pose data.
 
 Each friend is drawn in the world as a textured, animated Link of the game's own models, into the game's G-buffer
 (`runtime/vk_figure.c`, `docs/maxwell.md` section 9), so the game lights, shadows and fogs them like its own

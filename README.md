@@ -11,12 +11,22 @@ Windows setup for **Tears of the Kingdom 1.2.1** with Arnaldolima’s multiplaye
 
 ## Install and merge
 
-1. Download **TotK-Challenge-Multiplayer-Windows-x64.zip** from the [release page](https://github.com/ashtonkstehenson-ui/totk-recomp-challenge-multiplayer/releases/tag/v0.5.1-rc3-arnaldo-mp.1). Extract the whole ZIP to a folder and run `TotK-Setup.exe`.
+1. Download **TotK-Challenge-Multiplayer-Windows-x64.zip** from the [release page](https://github.com/ashtonkstehenson-ui/totk-recomp-challenge-multiplayer/releases/tag/v0.5.1-rc3-arnaldo-mp.2). Extract the whole ZIP to a folder and run `TotK-Setup.exe`.
 2. Select your base game, 1.2.1 update, and `prod.keys`. Choose a game folder such as `C:\Games\TOTK-Challenge` and start the build. Setup generates the multiplayer figures, sounds, and room tools from your game data. Wait for setup to finish.
 3. Open TKMM and use its manual game setup. In **Settings → Application**, enable **Show Advanced Settings** if needed. Under **Game Dump**, set the base game and update paths, set **Keys Folder Path** to the folder holding your `prod.keys`, and select game version **1.2.1**.
 4. Under **Settings → Merging**, set **Emulator Mod Folder** to a dedicated folder called `mods\TKMM` inside the game folder you chose. Leave **Use RomfsLiteEX** off.
 5. Import `Challenge Mode 1.8.0.tkcl` in TKMM. Open the mod’s **Options**, enable the options marked **[RECOMMENDED]**, and click **Apply Mods**. TKMM writes the merge into your game folder.
 6. Launch `totk.exe` from the game folder. The first launch after a new code-mod merge may open a rebuild window before the game starts. Press **F1 → Mods** to check that **TKMM** is enabled and its code plugins are active. Start a fresh save for the Challenge Mode playthrough.
+
+## Update an existing installation
+
+Close the game and room server. Extract the new Windows ZIP into its own setup folder. Open PowerShell there and run the installer against your existing game folder.
+
+    .\python\python.exe -m installer --dest "C:\Games\TOTK-Challenge"
+
+Use the folder that contains your installed totk.exe. Setup uses its existing game data and reapplies the compiled code mods. Both players should use the same release.
+
+On 1.2.1, the game sends live movement, attack animations, body poses, and carried gear to the room. The overlay draws remote players and their equipment using material colors and a simple ground shadow.
 
 ## Play in the same room
 

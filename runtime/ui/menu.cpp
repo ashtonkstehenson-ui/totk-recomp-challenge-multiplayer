@@ -2313,25 +2313,30 @@ static bool draw_link_mesh(ImDrawList *dl, const LinkFigure *lf, const float *pv
     }
     ImDrawListFlags flags = dl->Flags;   // no anti-aliased fringe: it shows as light seams between the triangles
     dl->Flags &= ~ImDrawListFlags_AntiAliasedFill;
-    // Textured through the font atlas (g_fig_uv0/1, the background list's own texture); untextured triangles (the
-    // hair, and any part whose texture was not found) take the atlas's white corner and their class colour.
+    // The base figure lives in the font atlas. Dressed overlay figures use their material colours.
+    const bool use_texture = g_fig_tex && lf->atlas;
     ImVec2 uv0 = g_fig_uv0, uvd(g_fig_uv1.x - g_fig_uv0.x, g_fig_uv1.y - g_fig_uv0.y);
-    ImVec2 white = g_fig_tex ? ImVec2(uv0.x + uvd.x * (4.0f / lf->atlas_side), uv0.y + uvd.y * (4.0f / lf->atlas_side))
-                             : ImGui::GetIO().Fonts->TexUvWhitePixel;
-    dl->PrimReserve((int)order.size() * 3, (int)order.size() * 3);
-    for (const auto &o : order) {
-        uint32_t tri = o.second;
-        const uint32_t *ix = lf->tris + 3 * tri;
-        uint8_t cls = lf->cls[tri] & 0x7f;
-        bool textured = g_fig_tex && !(lf->cls[tri] & LF_UNTEXTURED);
-        ImVec4 c = textured ? ImVec4(1, 1, 1, 1) : base[cls < LF_CLASSES ? cls : LF_LEATHER];
-        if (textured && cls == LF_HAIR)   // the hair texture's shading in the friend's colour (its blond brightened back)
-            c = ImVec4(fminf(1.0f, base[LF_HAIR].x * 1.6f), fminf(1.0f, base[LF_HAIR].y * 1.6f), fminf(1.0f, base[LF_HAIR].z * 1.6f), 1);
-        const float *uv = lf->uvs + 6 * tri;
-        for (int k = 0; k < 3; k++) {
-            float sh = lit[ix[k]];
-            ImVec2 tuv = textured ? ImVec2(uv0.x + uvd.x * uv[2 * k], uv0.y + uvd.y * uv[2 * k + 1]) : white;
-            dl->PrimVtx(ImVec2(sx[ix[k]], sy[ix[k]]), tuv, ui_col(ImVec4(c.x * sh, c.y * sh, c.z * sh, 1), alpha));
+    ImVec2 white = use_texture ? ImVec2(uv0.x + uvd.x * (4.0f / lf->atlas_side), uv0.y + uvd.y * (4.0f / lf->atlas_side))
+                                : ImGui::GetIO().Fonts->TexUvWhitePixel;
+    // Reserve in batches so a close figure stays within ImGui's 16-bit index range per draw.
+    for (size_t first = 0; first < order.size();) {
+        size_t end = std::min(first + 8192, order.size());
+        int vertices = (int)(end - first) * 3;
+        dl->PrimReserve(vertices, vertices);
+        for (; first < end; first++) {
+            uint32_t tri = order[first].second;
+            const uint32_t *ix = lf->tris + 3 * tri;
+            uint8_t cls = lf->cls[tri] & 0x7f;
+            bool textured = use_texture && !(lf->cls[tri] & LF_UNTEXTURED);
+            ImVec4 c = textured ? ImVec4(1, 1, 1, 1) : base[cls < LF_CLASSES ? cls : LF_LEATHER];
+            if (textured && cls == LF_HAIR)   // the hair texture's shading in the friend's colour (its blond brightened back)
+                c = ImVec4(fminf(1.0f, base[LF_HAIR].x * 1.6f), fminf(1.0f, base[LF_HAIR].y * 1.6f), fminf(1.0f, base[LF_HAIR].z * 1.6f), 1);
+            const float *uv = lf->uvs + 6 * tri;
+            for (int k = 0; k < 3; k++) {
+                float sh = lit[ix[k]];
+                ImVec2 tuv = textured ? ImVec2(uv0.x + uvd.x * uv[2 * k], uv0.y + uvd.y * uv[2 * k + 1]) : white;
+                dl->PrimVtx(ImVec2(sx[ix[k]], sy[ix[k]]), tuv, ui_col(ImVec4(c.x * sh, c.y * sh, c.z * sh, 1), alpha));
+            }
         }
     }
     dl->Flags = flags;
@@ -2649,6 +2654,11 @@ static void world_tags(const MenuTarget *t, const MpView &v, float scale, bool (
         a = 0.12f + (a - 0.12f) * shown;                     // behind the scene: a faint figure
         bool drawn = false;
         if (lf) {
+            static const char no_gear[LF_GEAR][48] = {};
+            static int gear_off = -1;
+            if (gear_off < 0) gear_off = cfg_get("TOTK_FIGURE_GEAR") && !strcmp(cfg_get("TOTK_FIGURE_GEAR"), "0");
+            const LinkFigure *figure = link_figure_dressed_gear(p.look, gear_off ? no_gear : p.gear, !gbuf);
+            if (!figure) figure = lf;
             static std::vector<float> pose, pose2;
             if (gbuf && ngfig < MP_MAX_PLAYERS) {   // posed by the renderer at the moment it draws
                 GfxFigure &g = gfig[ngfig];
@@ -2659,27 +2669,24 @@ static void world_tags(const MenuTarget *t, const MpView &v, float scale, bool (
                 g.yaw = 0;
                 // with the real pose the body's own turn is in it: the animation's turn (figure_animate) stays out
                 link_figure_orient(p.rot, p.has_body ? 0 : fs_->turn, g.rot);
-                static const char no_gear[LF_GEAR][48] = {};
-                static int gear_off = -1;   // TOTK_FIGURE_GEAR=0 (a test switch): figures carry nothing
-                if (gear_off < 0) gear_off = cfg_get("TOTK_FIGURE_GEAR") && !strcmp(cfg_get("TOTK_FIGURE_GEAR"), "0");
-                g.fig = link_figure_dressed_gear(p.look, gear_off ? no_gear : p.gear);   // what the friend wears (LOOK) and carries (POS)
+                g.fig = figure;
                 g.has_body = p.has_body;
                 if (p.has_body) memcpy(g.body, &p.body, sizeof g.body);
                 g.hair[0] = col.x * 0.9f + 0.08f, g.hair[1] = col.y * 0.9f + 0.08f, g.hair[2] = col.z * 0.9f + 0.08f;
                 ngfig++;
                 drawn = true;
             } else {
-                pose.resize(3ull * lf->nverts), pose2.resize(3ull * lf->nverts);
-                if (p.has_body) link_figure_pose_body(lf, fs_->anim, fs_->frame, &p.body, pose.data());
-                else link_figure_pose(lf, fs_->anim, fs_->frame, pose.data());
+                pose.resize(3ull * figure->nverts), pose2.resize(3ull * figure->nverts);
+                if (p.has_body) link_figure_pose_body(figure, fs_->anim, fs_->frame, &p.body, pose.data());
+                else link_figure_pose(figure, fs_->anim, fs_->frame, pose.data());
                 if (fs_->blend < 1 && !p.has_body) {   // blend out of the previous animation
-                    link_figure_pose(lf, fs_->prev_anim, fs_->prev_frame, pose2.data());
+                    link_figure_pose(figure, fs_->prev_anim, fs_->prev_frame, pose2.data());
                     for (size_t q = 0; q < pose.size(); q++) pose[q] = pose2[q] + (pose[q] - pose2[q]) * fs_->blend;
                 }
                 float rot[9];
                 link_figure_orient(p.rot, p.has_body ? 0 : fs_->turn, rot);
-                link_figure_rotate(lf, pose.data(), rot);
-                drawn = draw_link_mesh(dl, lf, pose.data(), p.pos, 0, col, 1.0f, W, H);
+                link_figure_rotate(figure, pose.data(), rot);
+                drawn = draw_link_mesh(dl, figure, pose.data(), p.pos, 0, col, 1.0f, W, H);
             }
         }
         if (!drawn) draw_figure(dl, feet, tall, col, a);

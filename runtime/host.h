@@ -399,9 +399,9 @@ int game_player_pos(float xyz[3]);                         // the player's posit
 int game_player_pose(float xyz[3], float *yaw);            // the same with the way Link faces (radians from +z towards +x;
                                                            // NAN when unreadable)
 uint64_t game_player_actor(void);                          // the Player actor's guest address, 0 when none (anim_probe.c)
-int game_player_anim(char *out, size_t cap, float *frame);   // the animation Link plays and its frame (1.4.3), 1 when read
-int game_player_anim_layers(char out[][64], int max);       // frame_rate.c: every layer's animation (1.4.3)
-int game_player_body(float *out, int max);                 // Link's skinning palette in his actor space (1.4.3),
+int game_player_anim(char *out, size_t cap, float *frame);   // the animation Link plays and its frame (1.2.1/1.4.3), 1 when read
+int game_player_anim_layers(char out[][64], int max);       // frame_rate.c: every layer's animation (1.2.1/1.4.3)
+int game_player_body(float *out, int max);                 // Link's skinning palette in his actor space (1.2.1/1.4.3),
                                                            // max x 12 floats; the entries read, 0 none
 // The game's bool flags while it runs (game_flags.c, 1.4.3): a flag by its hash (-1 unknown, else 0 or 1); the changes
 // after *cursor (hash, entry number, old and new value byte; all zero: a reload, a burst of changes left out), the

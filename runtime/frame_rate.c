@@ -347,14 +347,17 @@ int game_player_voices(char out[][16], int max, uint64_t slot[16]) {
     return n;
 }
 
-// The animation Link plays, 1.4.3 only (measured with anim_probe.c): the actor's model unit [actor+0x238], its
-// [+0xc8], that one's animation player [+0x118]; the player's first slot, at +0x80, points at the header of the
-// skeletal animation it plays (a BFRES FSKA of Player_Animation, "FSKA" first) whose name pointer at +8 leads to the
-// string pool entry: a u16 length, then the name. That slot follows every action (Climb_Wall_Move_U, Sword_*, Fall,
-// Swim_*); the slots after it at a 0xb0 stride hold blended layers (the upper body's pose, the face, the voice). The
-// frame that slot plays is the float at the player's +0x58: the game starts some animations past their first frame
-// (a back flip at 5.3), plays them at its own rate (a run at 1.5 times) and leaves some before their last (the flip
-// at 19.5 of 30, when the landing takes over). *frame gets it, NAN when unread.
+// Link's animation player holds a frame counter at +0x58 and animation slots every 0xb0 from +0x80.
+// Its controller is [actor+0x238]->0xc8. The player pointer moved from +0x110 on 1.2.1 to +0x118
+// on 1.4.3. The first slot follows walking, jumps, climbing, swimming and attacks. The later slots
+// hold blended layers such as the upper body's pose and the face.
+static uint64_t player_animation(void) {
+    if (rt_game_version != 121 && !RT_V143) return 0;
+    uint64_t actor = player_actor(), unit = actor ? read_ptr(actor + 0x238) : 0;
+    uint64_t controller = unit ? read_ptr(unit + 0xc8) : 0;
+    return controller ? read_ptr(controller + (RT_V143 ? 0x118 : 0x110)) : 0;
+}
+
 // The FSKA name a slot of the anim player points at (u16 length then text, or the text), 0 none.
 static int fska_name(uint64_t fska, char *out, size_t cap) {
     char magic[4], text[66];
@@ -379,8 +382,7 @@ static int fska_name(uint64_t fska, char *out, size_t cap) {
 // The animations of all of Link's layers (the anim player's slots every 0xb0 from +0x80: the main one, then the
 // upper body's pose, the face, the voice...), as game_player_anim reads the first; the count read into out.
 int game_player_anim_layers(char out[][64], int max) {
-    uint64_t actor = RT_V143 ? player_actor() : 0, m = actor ? read_ptr(actor + 0x238) : 0;
-    uint64_t c = m ? read_ptr(m + 0xc8) : 0, player = c ? read_ptr(c + 0x118) : 0;
+    uint64_t player = player_animation();
     int n = 0;
     for (int k = 0; player && k < 8 && n < max; k++)
         if (fska_name(read_ptr(player + 0x80 + 0xb0 * (uint64_t)k), out[n], 64)) n++;
@@ -388,49 +390,43 @@ int game_player_anim_layers(char out[][64], int max) {
 }
 
 int game_player_anim(char *out, size_t cap, float *frame) {
+    if (!cap) return 0;
     out[0] = 0;
     *frame = NAN;
-    uint64_t actor = RT_V143 ? player_actor() : 0, m = actor ? read_ptr(actor + 0x238) : 0;
-    uint64_t c = m ? read_ptr(m + 0xc8) : 0, player = c ? read_ptr(c + 0x118) : 0, fska = player ? read_ptr(player + 0x80) : 0;
-    char magic[4], text[66];
-    uint64_t name = 0;
-    if (!fska || !read_guest(fska, magic, 4) || memcmp(magic, "FSKA", 4) || !(name = read_ptr(fska + 8))) return 0;
+    uint64_t player = player_animation(), fska = player ? read_ptr(player + 0x80) : 0;
+    if (!fska_name(fska, out, cap)) return 0;
     float f;
-    if (read_guest(player + 0x58, &f, 4) && isfinite(f) && f >= 0 && f < 100000) *frame = f;
-    if (!read_guest(name, text, 64)) return 0;
-    text[64] = text[65] = 0;
-    // the length first (the BFRES string pool); a pointer straight at the text is taken too
-    for (int skip = 2; skip >= 0; skip -= 2) {
-        const char *t = text + skip;
-        size_t len = 0;
-        while (len < 62 && (t[len] == '_' || (t[len] >= '0' && t[len] <= '9') || (t[len] >= 'A' && t[len] <= 'Z') ||
-                            (t[len] >= 'a' && t[len] <= 'z')))
-            len++;
-        if (len < 3 || t[len] || len >= cap || (skip && (uint8_t)text[0] + ((uint8_t)text[1] << 8) != len)) continue;
-        memcpy(out, t, len), out[len] = 0;
-        return 1;
-    }
-    return 0;
+    if (read_guest(player + 0x58, &f, 4) && isfinite(f) && f >= 0 && f < 100000 &&
+        fska == read_ptr(player + 0x80))
+        *frame = f;
+    return 1;
 }
 
-// Link's body as the game draws it, 1.4.3 only (measured with anim_probe.c, TOTK_ANIM_PROBE=bonedump and models):
-// the model unit [actor+0x238] holds his body's model (Link_RaulSkin) at +0x3e0, whose [+0x458]+0x8 is that model's
-// skinning palette for this frame: per matrix_to_bone entry a row-major 3x4, the bone's pose times its inverse bind
+// Link's body as the game draws it. The model unit [actor+0x238] holds Link_RaulSkin at +0x3e0.
+// Its palette is [model+0x4b0]+0x8 on 1.2.1 and [model+0x458]+0x8 on 1.4.3.
+// Each matrix_to_bone entry is a row-major 3x4, the bone's pose times its inverse bind
 // (smooth entries) or the pose itself (rigid ones, after the smooth). It is the final pose: the animation's layers
 // blended (the shield held up while walking, the bow drawn), the rag doll of a knock-down, the feet set on the ground.
 // The palette is in world axes about a render origin on a 10 m grid (each axis a multiple of 10 m near Link); the
 // origin is the cell whose corner puts the body's first entry nearest his place. *out gets each entry in his actor
 // space (his place the origin, his right, up and forward the axes), for a friend's figure (link_figure_pose_body).
 int game_player_body(float *out, int max) {
-    uint64_t actor = RT_V143 ? player_actor() : 0, unit = actor ? read_ptr(actor + 0x238) : 0;
-    uint64_t mdl = unit ? read_ptr(unit + 0x3e0) : 0, res = mdl ? read_ptr(mdl + 0x458) : 0, pal = res ? read_ptr(res + 0x8) : 0;
+    if (rt_game_version != 121 && !RT_V143) return 0;
+    uint64_t actor = player_actor(), unit = actor ? read_ptr(actor + 0x238) : 0;
+    uint64_t mdl = unit ? read_ptr(unit + 0x3e0) : 0;
+    uint64_t res = mdl ? read_ptr(mdl + (RT_V143 ? 0x458 : 0x4b0)) : 0;
+    uint64_t pal = res ? read_ptr(res + 0x8) : 0;
     float p[3], r[9];
     static int why_logged;   // once: why the first read failed (a different game layout shows here)
 #define BODY_FAIL(why) return (!why_logged++ ? rt_log("body: %s", why) : (void)0), 0
-    if (!pal) BODY_FAIL("no palette at actor->0x238->0x3e0->0x458->0x8");
+    if (!pal) BODY_FAIL("Link body palette is not available");
     if (max <= 0 || max > 128 || !read_guest(actor + 0x2b4, p, 12) || !read_guest(actor + 0x2c0, r, 36) ||
         !read_guest(pal, out, 48ull * (size_t)max))
         BODY_FAIL("palette unreadable");
+    for (int i = 0; i < 3; i++)
+        if (!isfinite(p[i])) BODY_FAIL("actor position is not available");
+    for (int i = 0; i < 9; i++)
+        if (!isfinite(r[i]) || fabsf(r[i]) > 2.0f) BODY_FAIL("actor rotation is not available");
     for (int i = 0; i < 12 * max; i++)
         if (!isfinite(out[i]) || fabsf(out[i]) > 1e5f) BODY_FAIL("palette holds no transforms");
     float best = 1e9f, local[3] = {0};

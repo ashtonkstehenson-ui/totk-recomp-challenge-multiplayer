@@ -1,4 +1,4 @@
-// What Link carries and where the game draws it, 1.4.3 only: his weapon, shield and bow, in his hand or on his back,
+// What Link carries and where the game draws it on 1.2.1 and 1.4.3: his weapon, shield and bow, in his hand or on his back,
 // and the arrow on the string while he draws the bow, for a friend's figure (net_mp.c sends it, runtime/link_figure.c
 // draws it).
 //
@@ -7,7 +7,8 @@
 // while a layer of his animation is Bow_Attack_Charge (game_player_anim_layers), by name alone: the figure holds it in
 // its right hand (each draw takes a new arrow object, sooner gone than a search finds it).
 // Where: each carried item is an actor with a model object of its own; the model object's +0x90 points at its name
-// (Weapon_Sword_103.Weapon_Sword_103, the model file's) and its [+0x458]+0x8 at its skinning palette: per entry a
+// (Weapon_Sword_103.Weapon_Sword_103, the model file's). Its skinning palette follows the body's layout:
+// [model+0x4b0]+0x8 on 1.2.1 and [model+0x458]+0x8 on 1.4.3. It holds per entry a
 // row-major 3x4 as the game draws it this frame (the first the model's place; a bow's string bends by the others), in
 // the render origin's frame like Link's body (frame_rate.c game_player_body). No fixed path from Link's actor leads to
 // those objects (anim_probe.c TOTK_ANIM_PROBE=models found a different one each run), so a background search finds them
@@ -60,7 +61,8 @@ static int named(uint64_t model, const char *want) {
 
 // The model's first n palette entries (render origin frame), 0 when it has none.
 static int place_of_n(uint64_t model, float *g, int n) {
-    uint64_t res = rd_ptr(model + 0x458), pal = res ? rd_ptr(res + 0x8) : 0;
+    if (n <= 0 || n > LF_GEAR_BONES) return 0;
+    uint64_t res = rd_ptr(model + (RT_V143 ? 0x458 : 0x4b0)), pal = res ? rd_ptr(res + 0x8) : 0;
     if (!pal || !rd(pal, g, 48ull * (size_t)n)) return 0;
     for (int i = 0; i < 12 * n; i++)
         if (!isfinite(g[i]) || fabsf(g[i]) > 1e5f) return 0;
@@ -71,9 +73,12 @@ static int place_of(uint64_t model, float g[12]) { return place_of_n(model, g, 1
 // Link's frame: his place in the render origin's frame (local) and his rotation, from his body's palette.
 static int link_frame(float local[3], float r[9], float body0[3]) {
     uint64_t actor = game_player_actor(), unit = actor ? rd_ptr(actor + 0x238) : 0, mdl = unit ? rd_ptr(unit + 0x3e0) : 0;
-    uint64_t res = mdl ? rd_ptr(mdl + 0x458) : 0, pal = res ? rd_ptr(res + 0x8) : 0;
     float p[3], b[12];
-    if (!pal || !rd(actor + 0x2b4, p, 12) || !rd(actor + 0x2c0, r, 36) || !rd(pal, b, 48)) return 0;
+    if (!mdl || !place_of(mdl, b) || !rd(actor + 0x2b4, p, 12) || !rd(actor + 0x2c0, r, 36)) return 0;
+    for (int i = 0; i < 3; i++)
+        if (!isfinite(p[i])) return 0;
+    for (int i = 0; i < 9; i++)
+        if (!isfinite(r[i]) || fabsf(r[i]) > 2.0f) return 0;
     float best = 1e9f;
     for (int d = 0; d < 27; d++) {   // the render origin, as game_player_body finds it
         float o[3] = {floorf(p[0] / 10) * 10 + (d % 3 - 1) * 10, floorf(p[1] / 10) * 10 + (d / 3 % 3 - 1) * 10,
@@ -96,6 +101,12 @@ static float dist2(const float g[12], const float c[3]) {
 // pointing at one of them; the nearest to Link's body within 4 m is kept.
 static void search(void *arg) {
     (void)arg;
+    // Read each chunk into a snapshot because a world load may retire guest memory during the scan.
+    uint8_t *snapshot = malloc(CHUNK + 64);
+    if (!snapshot) {
+        __atomic_store_n(&searching, 0, __ATOMIC_RELEASE);
+        return;
+    }
     char want[KINDS][64];
     plat_mutex_lock(&lock);
     for (int k = 0; k < KINDS; k++)   // the arrow is never looked for (game_player_gear)
@@ -130,13 +141,16 @@ static void search(void *arg) {
         for (uint64_t c = ranges[r][0]; c + 64 < ranges[r][0] + ranges[r][1]; c += CHUNK) {
             if (++chunks % PAUSE_EVERY == 0) plat_sleep_ms(1);   // the game's threads share the memory bus
             uint64_t n = ranges[r][0] + ranges[r][1] - c < CHUNK + 64 ? ranges[r][0] + ranges[r][1] - c : CHUNK + 64;
-            if (!plat_mem_readable(c, n)) continue;
-            const uint8_t *p = (const uint8_t *)(uintptr_t)c;
+            if (!rd(c, snapshot, n)) continue;
             for (int k = 0; k < KINDS; k++) {
-                if (!plen[k]) continue;
-                for (const uint8_t *q = p; (q = memchr(q, pat[k][0], (size_t)(p + n - plen[k] - q))) != NULL; q++) {
-                    if (memcmp(q, pat[k], plen[k]) || (q > p && q[-1] >= '0' && q[-1] <= 'z')) continue;
-                    if (ntexts[k] < MAX_TEXTS && (uint64_t)(q - p) < CHUNK) texts[k][ntexts[k]++] = (uint64_t)(uintptr_t)q, any = 1;
+                if (!plen[k] || plen[k] > n) continue;
+                const uint8_t *end = snapshot + n - plen[k];
+                const uint8_t *q = snapshot;
+                while (q <= end && ntexts[k] < MAX_TEXTS && (q = memchr(q, pat[k][0], (size_t)(end - q + 1)))) {
+                    size_t offset = (size_t)(q - snapshot);
+                    if (!memcmp(q, pat[k], plen[k]) && !(offset && q[-1] >= '0' && q[-1] <= 'z') && offset < CHUNK)
+                        texts[k][ntexts[k]++] = c + offset, any = 1;
+                    q++;
                 }
             }
         }
@@ -152,8 +166,8 @@ static void search(void *arg) {
         for (uint64_t c = ranges[r][0]; c < ranges[r][0] + ranges[r][1]; c += CHUNK) {
             if (++chunks % PAUSE_EVERY == 0) plat_sleep_ms(1);
             uint64_t n = ranges[r][0] + ranges[r][1] - c < CHUNK ? ranges[r][0] + ranges[r][1] - c : CHUNK;
-            if (!plat_mem_readable(c, n)) continue;
-            const uint64_t *w = (const uint64_t *)(uintptr_t)c;
+            if (!rd(c, snapshot, n)) continue;
+            const uint64_t *w = (const uint64_t *)snapshot;
             for (uint64_t i = 0; i < n / 8; i++) {
                 uint64_t v = w[i];
                 if (v < lo || v > hi) continue;
@@ -166,6 +180,7 @@ static void search(void *arg) {
                     }
             }
         }
+    free(snapshot);
     plat_mutex_lock(&lock);
     for (int k = 0; k < KINDS; k++) {
         if (!want[k][0] || strcmp(slot[k].model, want[k])) continue;   // nothing asked, or the item changed meanwhile
@@ -183,7 +198,7 @@ static void search(void *arg) {
 }
 
 int game_player_gear(GameGear *out, int max) {
-    if (!RT_V143) return 0;
+    if (rt_game_version != 121 && !RT_V143) return 0;
     uint64_t now = plat_now_ms();
     int need = 0, n = 0;
     float local[3], r[9], body0[3];

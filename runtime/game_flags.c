@@ -1,5 +1,5 @@
-// The game's flags while it runs (GameData: an item got for the first time, a chest opened, a shrine done), 1.4.3
-// only, as found with the research probe gmd.c (TOTK_GMD_PROBE). A global of the main module at kFlagsGlobal points 8
+// The game's flags while it runs (GameData: an item got for the first time, a chest opened, a shrine done).
+// The GameData globals for 1.2.1 and 1.4.3 point 8
 // bytes before the flag manager's bool table; the manager's other tables (other value types: counters and the like)
 // follow and precede it every 0x60 bytes in the same layout: a vtable word, the entry count, the entries, the hash map
 // and the map's capacity in the high half of the fifth word. Bool entries are 24 bytes, byte 22 the value (byte 23
@@ -31,7 +31,8 @@
 #include "host.h"
 #include "platform/platform.h"
 
-static const uint64_t kFlagsGlobal = 0x7003ad66b0ull, kBoolVtable = 0x70039403d0ull;
+static uint64_t flags_global(void) { return RT_V143 ? 0x7003ad66b0ull : 0x7004721b98ull; }
+static uint64_t bool_vtable(void) { return RT_V143 ? 0x70039403d0ull : 0x70045f8148ull; }
 enum { IA_TABLE = 3, IA_BYTES = 64, SA_TABLE = 17, SA_BYTES = 144, SA_ELEM = 0x50, INT_TABLE = 2, INT_BYTES = 40, INT_VALUE_AT = 28, ENUM_TABLE = 6, ENUM_BYTES = 56, ENUM_VALUE_AT = 28, ENTRY_BYTES = 24, VALUE_AT = 22, MAX_FLAGS = 200000, RING = 4096, BURST = 24, POLL_MS = 250, TABLE_STRIDE = 0x60,
        MAX_TABLES = 24 };
 
@@ -109,16 +110,17 @@ static uint32_t number_of(const Table *t, uint32_t hash);
 // The bool table (and, for the log, the others), found and checked once a save runs; 0 until then or on another version.
 static int ready(int with_others) {
     if (F.ok) return 1;
-    if (!RT_V143) return 0;
+    if (rt_game_version != 121 && !RT_V143) return 0;
     uint64_t p = 0, vt = 0;
-    if (!rd(kFlagsGlobal, &p, 8) || !p || !rd(p + 8, &vt, 8) || vt != kBoolVtable || !table_at(p + 8, &F.b, 0)) return 0;
+    if (!rd(flags_global(), &p, 8) || !p || !rd(p + 8, &vt, 8) || vt != bool_vtable() || !table_at(p + 8, &F.b, 0))
+        return 0;
     // the enums six tables on: 56-byte entries whose value (the hash of its name) is the word at +28
     if (!table_at(p + 8 + ENUM_TABLE * TABLE_STRIDE, &F.e, 1) || F.e.stride != ENUM_BYTES) {
-        rt_log("flags: no enum table where 1.4.3 has it; quests are not followed");
+        rt_log("flags: no enum table in this GameData layout; quests are not followed");
         memset(&F.e, 0, sizeof F.e);
     }
     if (!table_at(p + 8 + INT_TABLE * TABLE_STRIDE, &F.n, 1) || F.n.stride != INT_BYTES) {
-        rt_log("flags: no int table where 1.4.3 has it");
+        rt_log("flags: no int table in this GameData layout");
         memset(&F.n, 0, sizeof F.n);
     }
     // the arrays: int arrays three tables on (64-byte entries: +0x20 the element count, +0x28 the elements), String64
@@ -151,6 +153,7 @@ uint32_t game_flag_hash(const char *name) { return mmh3(name); }
 // watcher's copy too, so the write is no change of the game's own. Only the value: the byte after it, which matches the
 // save as well, is left to the game.
 int game_flag_set(uint32_t hash, int value) {
+    if (!RT_V143) return 0;
     plat_mutex_lock(&lock);
     uint32_t k;
     uint8_t was = 0;
@@ -176,6 +179,7 @@ int game_int_get(uint32_t hash, int32_t *value) {
 }
 
 int game_int_set(uint32_t hash, int32_t value) {
+    if (!RT_V143) return 0;
     plat_mutex_lock(&lock);
     uint32_t k;
     int32_t was = 0;
@@ -195,7 +199,7 @@ int game_int_set(uint32_t hash, int32_t value) {
 static void array_probe(void) {
     const char *e = cfg_get("TOTK_ARRAY_PROBE");
     uint64_t p = 0;
-    if (!e || !*e || !rd(kFlagsGlobal, &p, 8) || !p) return;
+    if (!e || !*e || !rd(flags_global(), &p, 8) || !p) return;
     char names[512];
     snprintf(names, sizeof names, "%s", e);
     for (char *n = strtok(names, ","); n; n = strtok(NULL, ",")) {
@@ -441,7 +445,7 @@ static void watch(void *arg) {
 
 void game_flags_start(void) {
     static volatile int32_t started;
-    if (plat_cas32(&started, 1, 0) != 0 || !RT_V143) return;
+    if (plat_cas32(&started, 1, 0) != 0 || (rt_game_version != 121 && !RT_V143)) return;
     const char *e = cfg_get("TOTK_FLAG_LOG");
     if (e && !strcmp(e, "1")) {
         char path[1200];
