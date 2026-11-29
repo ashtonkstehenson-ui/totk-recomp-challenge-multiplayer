@@ -1,0 +1,37 @@
+{
+  "client": "a997794410514128115743bff65ea82fd7a71c4d5480b8f169102eae1403987a",
+  "room": {
+    "mp_server_native_qa.py": "e9f566e8fc03ef80fa61792642aabf29d58964944630b4e803fb8979d7214128",
+    "native_camp_state.py": "af689e42a299038729c7b6f5dc399f0dd70cc628f23c69eb31017659c5bb99b3",
+    "personal_camp_loot.py": "af931ccc46ef8b0955f3212054c24d904377c5a5a09275af9e83f02f46164d3d",
+    "camp_loot.py": "358763384b6d70038ef9d3d00c308af4f15ac1d6bb9ed57cd2a83131e346c1a6",
+    "loot_ledger.py": "14b6c89fc81bd27755b47df01613ec1d558b396532065a9b48db0c4950209baa",
+    "personal_loot.py": "f3ac2eb6c74a7391b4f963b51a0be6e1237ec9dd510edd25d9674019a4312ff1"
+  },
+  "assets": {
+    "PeerEquipment/romfs/Pack/Actor/CoopLinkProbe.pack.zs": "348eac3804c85c06c3350e23aee18c6a7e6ef3657e589c5335e3933601011061",
+    "NativeGuest/romfs/AS/CoopLinkProbe.root.asb.zs": "71c97d8b996ca3932f864d0eaca775a64422930b8b21ead26298b83e2a5d5f8f",
+    "NativeGuest/romfs/Model/CoopLinkProbe_VisualAlias.Link_RaulSkin.bfres.mc": "68ceb41cd8ab094271d9983310fec4065d295bce33c4df8715a8d5aba3f6b097",
+    "NativeGuest/romfs/RSDB/ActorInfo.Product.121.rstbl.byml.zs": "e7154f49d832ab1761a349f4d191080060897265d8d1c60937b638a8acc96656",
+    "NativeGuest/romfs/RSDB/GameActorInfo.Product.121.rstbl.byml.zs": "7823f71e73ccf987ddd390c859942f011cef34e61d7cc5d37a4055f0445599ab",
+    "NativeGuest/romfs/Pack/Actor/CoopLinkProbe.pack.zs": "8b35565e0ace045e9c08acebfc09bf6a0b72f163cba710ae5412ec9e3a9082b2"
+  },
+  "tested_sections": {
+    ".text": "7c8906423ed53d3e04c807082700b914ee26b44873c6f209bef99c0aeaa10866",
+    ".rdata": "120a54d6215e6f7d3b6647cfd6ec690e7b9a49e2b83ed50c3ea6fa6d4feac94a",
+    ".buildid": "c604a5828ea309544398b90a81b6cc9a1b7f0ae069993f7990691baf6a266778",
+    ".data": "adf44373e9d43a11b3e9feb8c690a7bf82e6e7cf7c9c14b634ac8c41da8030be",
+    ".pdata": "e653038caa3ad69529d08e12cd8d9d3d5c4135b29381c2f3f156e8762ca4aa74",
+    ".obs": "fe5be392b3991bd050bf31576b792609b706c3bd93b47d2959a362ecf80c5c3e",
+    ".ovr": "467e4c9d9363b14f20775870e886f0123c7a677c0d0ca907143609fd04051bcb",
+    ".tls": "a3b8b0aa8e2641097b17bd855791725354e5441457793b5eb56945cc601fe74a",
+    ".rsrc": "734deb786edc6e05fcec08869c0a5fdd4a00fbeace82920da51e34ce8ec04c91",
+    ".reloc": "71e1bf08bc22006566a0506d79eeb6b767fe2e955fc935a57e2ad8e98a2adb85"
+  },
+  "game": "1.2.1",
+  "tested_mods": {
+    "NativeGuest": "ba34cd333d851f0e5a890ae3d42bdbbf81a9afbfb9327edfab2e9149aaded38c",
+    "TKMM": "7010768522716dc58a59f685d189654ac7359905b3a4c36b7aa9e88fcde50668",
+    "PeerEquipment": "52b90ca3fb9686176ecc41c06392a606eb81681b6a15d51eebd3e75edaff2ba0"
+  }
+}

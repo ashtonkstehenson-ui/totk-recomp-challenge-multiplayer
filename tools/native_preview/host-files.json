@@ -1,0 +1,11 @@
+{
+  "colgera_gauge_probe.o": "a7a847ae4acb309dd6eb0a4e6b4247d8e32e44e63f32a3bbc235d737f120f3c1",
+  "coop_life_probe.o": "73cf337a92e17a11741c10f484015932a90d119bba0f039789911a5be503b5a5",
+  "coop_loot_spawn_probe.o": "559759aa0759c3d2d01a7bb58a1716ddaf203d22eeb58110e9e510e4e542ef19",
+  "coop_native_look.o": "ddb306a7f55359dab85a6eb4b9c004bd9dfd9e3c69f17fa04580891ff947dbf8",
+  "coop_personal_manifest.o": "364227a8ea16d2ffae9251bf7487d349836147c42636f9c00d37c67f5e316dcc",
+  "libtotkrt.a": "4604c2bdc9450d5dc9473f8413b1b0df3b78f968b909c2d93ce37f41d4471ccf",
+  "patches.c": "98b30cd608a8d93f744fb3e182b5dd606c56146a3db946c498587e8fc173dbc6",
+  "romfs.c": "ee80cf8f93872c7bfc2a36cccfe2f26054b4421e3c6c1340ecc4c44ffdb26a3b",
+  "world-patches.txt": "bf874a07618b86651393ddb1723c3dfbdf76a30e490602fe4a1aa665eca79e2a"
+}
