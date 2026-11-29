@@ -242,6 +242,18 @@ Many rows below are developer tools that only act together with another setting 
 | `tex_released_mib` (default `256`) | MiB of textures the game released that are kept for reuse; older ones beyond it are dropped. `0` keeps up to 2048 of them, whatever their size. | A larger value keeps more device memory and process commit; a smaller one makes the game create more textures again. | Caution |
 | `vma_block_mib` (default `64`) | Block size in MiB that the Vulkan memory allocator takes from the driver for buffers and other images on heaps over 1 GiB; larger allocations than half a block get memory of their own. `0` uses the allocator's 256. | Larger blocks hold more memory that nothing uses; smaller ones mean more allocations from the driver. | Caution |
 
+## Multiplayer test settings
+
+| Key | Meaning |
+| --- | --- |
+| `mp_world` (default `0`) | Enable room-owned enemy health in the 1.2.1 test build. |
+| `mp_world_field` (default `0`) | Enable shared movement for supported enemies while room-owned health is enabled. |
+| `mp_revive` (default `0`) | Let teammates revive a downed player in rooms with shared enemy health. |
+| `mp_campaign` (default `0`) | Share the four main temple lock states in rooms with shared enemy health. |
+| `mp_prologue` (default `0`) | Enable multiplayer rooms during the opening cave on 1.2.1. |
+
+Restart the game after changing these options. [Multiplayer setup and support](multiplayer.md)
+
 ## Generated-code patches
 
 These names are code patch sets built into the generated game code (`recomp/patches-*.txt`). `rt_patches_init` reads the environment name at start, then the resolution and mouse code switches some sets itself.

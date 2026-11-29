@@ -1221,3 +1221,23 @@ site lightning main ab9014 bd46f109 bd46f109 b001dbaa f9401d4a f940014a f940654a
 site lightning main ab8f90 bd46f101 bd46f101 d001dbaa f9401d4a f940014a f940654a bd403942 1e2e1003 1e237842 1e220821   # ldr s1, [x8, #0x6f0] (0.01)
 #   each: the game's load; adrp x10, main+0x462e000; ldr x10, [x10, #0x38]; ldr x10, [x10]; ldr x10, [x10, #0xc8];
 #   ldr s2, [x10, #0x38] (ratio); fmov s3, #1.0; fminnm s2, s2, s3; fmul (chance * ratio)
+
+# Shared enemy health (runtime/mp_world.c). The current-life pointer is loaded after the Life component's setup,
+# immediately before its damage sums are read. Pass the component in x11 because the lifter caches x19 locally.
+# The host hook returns the original current-life pointer in x11.
+set world_life TOTK_MP_WORLD 0
+site world_life main 64b468 f94c1a6b aa1303eb 950382b6   # mov x11, x19; bl patch page + 0xf40
+set world_field TOTK_MP_WORLD_FIELD 0
+site world_field main b36948 f9405400 94efd582           # bl patch page + 0xf50
+site world_field main 824478 5e1c0400 aa1603f1 94fc1eb4   # capture actor in x17, then preserve the commit's scalar
+site world_field main 824eac bd400ea0 aa1603f1 94fc1c28
+# After native BSA argument normalization, pass the controller and restore the active channel load.
+site world_field main a293b8 b9404be8 aa1303f1 94f40ae7
+# Return success from a competing native AS request on a room-driven follower. The caller's x30 is already saved.
+site world_field main d28118 aa0003f6 aa0003f6 94e80f90           # bl patch page + 0xf58
+site world_field main d2811c 37f80d02 2a1003f8 35000510           # mov w24, w16; cbnz w16, d281bc
+site world_field main d28120 b9401ac8 b9401ac8 37f80ce2           # Restore the native negative-index branch.
+# Before the native actor-target setter changes a slot, preserve the shared combat target on a follower.
+# The original saved x30 and callee registers are already on the stack. The early exit uses its normal epilogue.
+site world_field main 6d9d60 12800018 12800018 aa0003f1 9501487f   # mov w24, #-1; mov x17, x0; bl patch page + 0xf5c
+site world_field main 6d9d64 39009bff 39009bff 35000650            # strb wzr, [sp, #0x26]; cbnz w16, 6d9e2c

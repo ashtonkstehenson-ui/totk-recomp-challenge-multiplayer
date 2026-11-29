@@ -3376,8 +3376,30 @@ static int anv_vs_barrier(void) {
 // nvn_mtl.m mfx_take_camera and totk_mfx.m mfx_note_camera (MIT, Copyright (c) 2026 MacNativeGames contributors).
 static PlatMutex cam_lock = PLAT_MUTEX_INIT;
 static float cam_block[84];
+static float scene_sun[3];
+static int scene_sun_valid;
 static uint64_t cam_at_ms, cam_frame = UINT64_MAX;
 static uint32_t cam_pass;
+
+// The shadow cascade's depth row points away from the sun in view space (vk_contact_plan).
+// Use the camera rotation from the same draw to express it in world space.
+static int world_sun(float out[3], const float view[12], const float row[3]) {
+    float v[3];
+    for (int i = 0; i < 3; i++)
+        v[i] = -(view[i] * row[0] + view[4+i] * row[1] + view[8+i] * row[2]);
+    float length = sqrtf(v[0]*v[0] + v[1]*v[1] + v[2]*v[2]);
+    if (!isfinite(length) || length <= 1e-6f) return 0;
+    for (int i = 0; i < 3; i++) out[i] = v[i] / length;
+    return 1;
+}
+
+int gfx_scene_sun(float out[3]) {
+    plat_mutex_lock(&cam_lock);
+    int valid = scene_sun_valid && plat_now_ms() - cam_at_ms < 500;
+    if (valid) memcpy(out, scene_sun, sizeof scene_sun);
+    plat_mutex_unlock(&cam_lock);
+    return valid;
+}
 
 static void cam_take(VkExec *ex) {
     if (ex->pass_serial == cam_pass) return;   // the first draw of each pass only
@@ -3401,8 +3423,18 @@ static void cam_take(VkExec *ex) {
     if (!(cam[56] > 0 && cam[57] > cam[56] && cam[62] > 0 && cam[70] > 0)) return;   // near, far, aspect, field of view
     cam_frame = frame;
     vk_occl_arm(ex, cam);
+    float cascade[3], sun[3];
+    uint64_t row = u->addr + 44 * 16;
+    int have = upd_read(ex, row, cascade, sizeof cascade);
+    if (!have && vk_mem_resolve(row, sizeof cascade, &sp)) {
+        memcpy(cascade, (const void *)(uintptr_t)row, sizeof cascade);
+        have = 1;
+    }
+    have = have && world_sun(sun, cam, cascade);
     plat_mutex_lock(&cam_lock);
     memcpy(cam_block, cam, sizeof cam);
+    scene_sun_valid = have;
+    if (have) memcpy(scene_sun, sun, sizeof sun);
     cam_at_ms = plat_now_ms();
     plat_mutex_unlock(&cam_lock);
 }

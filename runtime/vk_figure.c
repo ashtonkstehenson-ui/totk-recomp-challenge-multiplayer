@@ -13,7 +13,7 @@
 //
 // The figure's vertices go to the GPU in view space (positions and smooth normals, computed here), its triangle
 // corners once (vertex index, colour word, atlas place), its atlas once as an sRGB image with mipmaps.
-// Game 1.2.1 uses the overlay by default. TOTK_FIGURE_GBUF overrides the choice.
+// The 1.2.1 character pass faulted on a GPU write and is disabled for that version.
 #include <math.h>
 #include <stdint.h>
 #include <stdlib.h>
@@ -44,7 +44,7 @@ int gfx_figures_wanted(void) {
     static int on = -1;
     if (on < 0) {
         const char *v = cfg_get("TOTK_FIGURE_GBUF");
-        on = v ? *v != '0' : rt_game_version != 121;
+        on = rt_game_version != 121 && (!v || *v != '0');
         if (!on) rt_log("figure: drawing multiplayer avatars through the overlay");
     }
     return on && !__atomic_load_n(&failed, __ATOMIC_RELAXED) && link_figure() != NULL;
@@ -108,6 +108,7 @@ static struct {
 
 void vk_figure_arm(const VkExec *ex, const float cam[84], const float vp[6]) {
     arm.on = 0;
+    if (rt_game_version == 121) return;
     static int logged;
     if (!logged++)
         rt_log("figure: G-buffer pass with %u colour targets (%d %d %d %d), depth %d", ex->pass_ncolor,
@@ -129,6 +130,7 @@ int vk_figure_wants_tiles(void) { return arm.on && !tiles.seen; }
 static void draw_shadow(VkExec *ex);
 
 void vk_figure_shadow_arm(const VkExec *ex, const float cam[84]) {
+    if (rt_game_version == 121) return;
     if (shadow.on && shadow.v.depth.image == ex->depth.image && shadow.v.depth.base_layer == ex->depth.base_layer) return;
     // vertices go through the cascade's view-projection (camera block floats 12..27, checked on the player's place):
     // an identity view, that matrix as the projection
@@ -360,7 +362,7 @@ static Res *res_for(VkCtx *c, const LinkFigure *lf) {
     // the triangle corners
     static const uint8_t base[LF_CLASSES][3] = {
         {232, 189, 153},   // skin
-        {0, 0, 0},         // hair: the friend's colour
+        {198, 158, 84},    // blond hair on a mesh without a texture
         {61, 133, 69},     // tunic
         {199, 179, 140},   // trousers
         {115, 77, 48},     // leather
@@ -385,8 +387,8 @@ static Res *res_for(VkCtx *c, const LinkFigure *lf) {
         if (cls >= LF_CLASSES) cls = LF_LEATHER;
         uint32_t flags = cls == LF_SKIN ? FLAG_SKIN : 0, colour = 0;
         if (cls == LF_DARK) flags |= FLAG_CUTOUT;   // eyelashes: cut out by their alpha
-        if (cls == LF_HAIR) flags |= FLAG_HAIR;
-        else if (lf->cls[t] & LF_UNTEXTURED)
+        if (cls == LF_HAIR) flags |= FLAG_CUTOUT;
+        if (lf->cls[t] & LF_UNTEXTURED)
             flags |= FLAG_UNTEXTURED, colour = base[cls][0] | (uint32_t)base[cls][1] << 8 | (uint32_t)base[cls][2] << 16;
         for (int k = 0; k < 3; k++) {
             int kk = lf->winding > 0 ? k : 2 - k;
@@ -551,7 +553,7 @@ static void view_state(VkCommandBuffer cb, const View *v) {
 }
 
 // Each posed figure's vertices in view space of v, into scratch memory.
-static void figures_in_view(VkExec *ex, const View *v, VkBuffer *vbuf, VkDeviceSize *voff) {
+static int figures_in_view(VkExec *ex, const View *v, VkBuffer *vbuf, VkDeviceSize *voff) {
     static float *acc;
     static uint32_t cap;
     for (int i = 0; i < posed.n; i++) {
@@ -560,10 +562,12 @@ static void figures_in_view(VkExec *ex, const View *v, VkBuffer *vbuf, VkDeviceS
             free(acc);
             cap = (acc = malloc(12ull * lf->nverts)) ? lf->nverts : 0;
         }
-        if (!acc) return;
+        if (!acc) return 0;
         float *o = (float *)vk_exec_scratch(ex, 32ull * lf->nverts, &vbuf[i], &voff[i]);
+        if (!o || !vbuf[i]) return 0;
         to_view(lf, posed.pose[i], posed.feet[i], posed.yaw[i], v->cam, o, acc);
     }
+    return 1;
 }
 
 void vk_figure_draw(VkExec *ex) {
@@ -595,16 +599,25 @@ void vk_figure_draw(VkExec *ex) {
     }
     VkBuffer vbuf[MAX_FIGURES];
     VkDeviceSize voff[MAX_FIGURES];
-    figures_in_view(ex, &arm.v, vbuf, voff);
+    if (!figures_in_view(ex, &arm.v, vbuf, voff)) return;
 
     vk_exec_barrier(ex);   // the G-buffer pass's writes; its targets back in the GENERAL layout
     for (int i = 0; i < n; i++)
         if (!posed.res[i]->atlas_ready) upload_atlas(ex, posed.res[i]);
+    uint32_t stride;
+    memcpy(&stride, &tiles.c4[2], 4);
+    VkMemSpan ts;
+    int has_tiles = tiles.seen && tiles.size>=512 && vk_mem_resolve(tiles.addr, tiles.size, &ts);
+    if (has_tiles) {
+        VK_MEM_USE(ts);
+        has_tiles = ts.buffer && !(ts.offset & 3);
+    }
     VkRenderingAttachmentInfo ca[4];
     for (int i = 0; i < 4; i++) {
         ca[i] = (VkRenderingAttachmentInfo){.sType = VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO};
         if (i == 2) continue;
         ca[i].imageView = vk_exec_attach_view(ex, &arm.color[i]);
+        if (!ca[i].imageView) return;
         ca[i].imageLayout = VK_IMAGE_LAYOUT_GENERAL;
         ca[i].loadOp = VK_ATTACHMENT_LOAD_OP_LOAD;
         ca[i].storeOp = VK_ATTACHMENT_STORE_OP_STORE;
@@ -617,12 +630,7 @@ void vk_figure_draw(VkExec *ex) {
     VkRenderingInfo ri = {.sType = VK_STRUCTURE_TYPE_RENDERING_INFO, .renderArea = {{0, 0}, {w, h}}, .layerCount = 1,
                           .colorAttachmentCount = 4, .pColorAttachments = ca, .pDepthAttachment = &da};
     VkCommandBuffer cb = ex->cb;
-    vkCmdBeginRendering(cb, &ri);
-    vkCmdBindPipeline(cb, VK_PIPELINE_BIND_POINT_GRAPHICS, G.pipe);
-    view_state(cb, &arm.v);
-    static int debug = -1;
-    if (debug < 0) { const char *e = cfg_get("TOTK_FIGURE_DEBUG"); debug = e && *e == '1'; }
-    if (debug) vkCmdSetDepthCompareOp(cb, VK_COMPARE_OP_ALWAYS);
+    if (!da.imageView) return;
     float push[28];
     view_push(&arm.v, push);
     // the tile buffer: bound from an aligned offset, the words before the buffer's start skipped by the shader. In
@@ -631,9 +639,7 @@ void vk_figure_draw(VkExec *ex) {
     // reads and the mirror's write-back overwrites at the end of the submission.
     VkDescriptorBufferInfo tb = {0};
     uint32_t tile_on = 0, tile_base = 0;
-    VkMemSpan ts;
-    if (tiles.seen && tiles.size >= 512 && vk_mem_resolve(tiles.addr, tiles.size, &ts)) {
-        VK_MEM_USE(ts);
+    if (has_tiles) {
         vk_mem_gpu_wrote(&ts, tiles.size);
         VkDeviceSize al = 256, start = ts.offset / al * al;
         tb = (VkDescriptorBufferInfo){ts.buffer, start, ts.offset - start + tiles.size};
@@ -642,14 +648,20 @@ void vk_figure_draw(VkExec *ex) {
     } else {   // none seen this frame: a scratch word stands in, unmarked
         VkBuffer sb;
         VkDeviceSize so;
-        memset(vk_exec_scratch(ex, 256, &sb, &so), 0, 256);
+        uint8_t *scratch = vk_exec_scratch(ex, 256, &sb, &so);
+        if (!scratch || !sb) return;
+        memset(scratch, 0, 256);
         tb = (VkDescriptorBufferInfo){sb, so, 256};
     }
-    uint32_t stride;
-    memcpy(&stride, &tiles.c4[2], 4);
     push[24] = tile_on ? tiles.c4[0] : 0, push[25] = tile_on ? tiles.c4[1] : 0;
     memcpy(&push[26], &stride, 4);
     memcpy(&push[27], &tile_base, 4);
+    vkCmdBeginRendering(cb, &ri);
+    vkCmdBindPipeline(cb, VK_PIPELINE_BIND_POINT_GRAPHICS, G.pipe);
+    view_state(cb, &arm.v);
+    static int debug = -1;
+    if (debug < 0) { const char *e = cfg_get("TOTK_FIGURE_DEBUG"); debug = e && *e == '1'; }
+    if (debug) vkCmdSetDepthCompareOp(cb, VK_COMPARE_OP_ALWAYS);
     VkDeviceSize zero = 0;
     for (int i = 0; i < n; i++) {
         Res *r = posed.res[i];
@@ -689,7 +701,7 @@ static void draw_shadow(VkExec *ex) {
     VkDeviceSize voff[MAX_FIGURES];
     for (int i = 0; i < posed.n; i++)
         if (!posed.res[i] || !posed.res[i]->atlas_ready) return;   // the G-buffer draw made them first
-    figures_in_view(ex, &shadow.v, vbuf, voff);
+    if (!figures_in_view(ex, &shadow.v, vbuf, voff)) return;
     vk_exec_barrier(ex);
     VkRenderingAttachmentInfo da = {.sType = VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO,
                                     .imageView = vk_exec_attach_view(ex, &shadow.v.depth),

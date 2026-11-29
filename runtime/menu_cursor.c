@@ -44,7 +44,9 @@
 #include "layout.h"
 #include "platform/platform.h"
 
-#define SCREEN_MGR_V143 0x3acf960ull   // eui::ScreenMgr::sInstance
+#define SCREEN_MGR_V121 0x471ae40ull   // eui::ScreenMgr::sInstance
+#define SCREEN_MGR_V143 0x3acf960ull
+#define MAIN_SIZE_V121 0x472b000ull
 #define MAIN_SIZE 0x3adf000ull         // main's image (code, data, bss) in 1.4.3
 
 // eui::ScreenMgr, BoxCursorMgr, BoxCursorControl
@@ -541,18 +543,28 @@ static uint64_t pane_find(uint64_t pane, const char *name, int depth) {
 }
 
 int menu_ui_open(const char *layout) {
-    main_range();
-    uint64_t sm = screen_mgr();
-    if (!sm) return 0;
-    int32_t n = (int32_t)rd32(sm + SM_COUNT);
-    uint64_t arr = rd64(sm + SM_SCREENS);
-    if (n <= 0 || n > 1024 || !ok_at(arr, 8ull * (uint64_t)n)) return 0;
-    for (int32_t i = 0; i < n; i++) {
-        uint64_t scr = rd64(arr + 8ull * (uint64_t)i);
-        if (!game_object(scr, SCR_REQUEST + 1) || rd8(scr + SCR_STATE) != SCR_OPENED) continue;
-        char nm[48];
-        layout_name(scr, nm, sizeof nm);
-        if (!strcmp(nm, layout)) return 1;
+    const int v121 = rt_game_version == 121;
+    if (!v121 && !RT_V143) return 0;
+    const uint64_t limit = MOD_MAIN_BASE + (v121 ? MAIN_SIZE_V121 : MAIN_SIZE);
+    const uint64_t global = MOD_MAIN_BASE + (v121 ? SCREEN_MGR_V121 : SCREEN_MGR_V143);
+    uint64_t sm, header[3], screens[1024];
+    if (!plat_mem_read(global, &sm, sizeof sm) || !sm || !plat_mem_read(sm, header, sizeof header) ||
+        header[0] < MOD_MAIN_BASE || header[0] >= limit || (v121 && header[0] != 0x70045d5278ull))
+        return 0;
+    const uint32_t n = (uint32_t)header[1];
+    if (!n || n > sizeof screens / sizeof screens[0] || !header[2] ||
+        !plat_mem_read(header[2], screens, n * sizeof screens[0])) return 0;
+    for (uint32_t i = 0; i < n; i++) {
+        const uint64_t screen = screens[i];
+        uint8_t state;
+        uint64_t vtable, object, name;
+        char text[48] = {0};
+        if (!screen || !plat_mem_read(screen + SCR_STATE, &state, sizeof state) || state != SCR_OPENED ||
+            !plat_mem_read(screen, &vtable, sizeof vtable) || vtable < MOD_MAIN_BASE || vtable >= limit ||
+            !plat_mem_read(screen + SCR_LAYOUT, &object, sizeof object) || !object ||
+            !plat_mem_read(object + LYT_NAME, &name, sizeof name) || !name ||
+            !plat_mem_read(name, text, sizeof text - 1)) continue;
+        if (!strcmp(text, layout)) return 1;
     }
     return 0;
 }

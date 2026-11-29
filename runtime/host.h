@@ -413,6 +413,8 @@ int game_flags_since(uint64_t *cursor, GameFlagChange *out, int max);
 const char *game_flag_item(uint32_t hash);
 uint32_t game_flag_hash(const char *name);                  // a flag's or an enum value's name hashed as the game does
 int game_enum_get(uint32_t hash, uint32_t *value);
+int game_bool_array_merge(uint32_t hash, unsigned count, uint32_t add, uint32_t *bits);
+int game_terminal_merge(const uint32_t flags[4], uint32_t counter, uint32_t complete, uint32_t add, uint32_t *bits);
 int game_int_array_get(uint32_t hash, int i, int32_t *value);   // element i of an int array flag
 int game_str_array_get(uint32_t hash, int i, char out[64]);       // element i of a String64 array flag
 int game_flag_set(uint32_t hash, int value);
@@ -428,9 +430,12 @@ int hit_hook_strike(const float from[3], int quarters);    // a strike on Link f
                                                            // (its reaction); 0 when the hook is not there
 void life_watch_start(void);                               // life_watch.c: TOTK_ANIM_PROBE=lifewatch
 uint64_t rt_lifted_function(uintptr_t rip);                // main.c: the lifted function holding a host code address, 0 none
+// Call between frames. 1 queues a native actor, 0 means the actor manager is not ready, and -1 means the request failed.
+int game_actor_create_async(Cpu *c, const char *name, const float position[3], const float rotation[9], uint64_t *request);
+int game_actor_load_poll(Cpu *c, uint64_t *request);
 void actor_spawn_tick(Cpu *c);                             // actor_spawn.c: TOTK_SPAWN's actors, from the present
 int game_resident_actors(char out[][48], int max);         // names of the resident actors (anim_probe.c)
-typedef struct { char model[48]; int n; float m[12][12]; } GameGear;   // a carried item (its actor) and its n palette
+typedef struct { char model[48]; int n, sheathed; float m[12][12]; } GameGear;   // a carried item (its actor) and its n palette
                                                            // entries (row-major 3x4) in Link's actor space
 int game_player_gear(GameGear *out, int max);              // game_gear.c: what Link carries, by link_figure.h LF_GEAR_* (model
                                                            // "" none or not found yet), in hand or on his back; the count of
@@ -442,6 +447,7 @@ int gfx_world_to_screen(const float world[3], float out[2], float *dist);   // a
                                                            // as fractions of its width and height, from the game's
                                                            // camera of the latest frame; dist: metres from the camera.
                                                            // 0 behind the camera or without one (gfx_present.c)
+int gfx_scene_sun(float out[3]);   // world-space direction toward the sun in the latest valid scene cascade
 int gfx_view(float view_proj[16], float eye[3], float map[4]);   // the game camera's row-major view-projection and
                                                            // position, and the window mapping of NDC: x = map[0] +
                                                            // map[1] * ndc_x, y = map[2] + map[3] * ndc_y (fractions);

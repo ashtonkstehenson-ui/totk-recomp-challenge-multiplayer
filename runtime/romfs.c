@@ -58,7 +58,13 @@ _Static_assert(sizeof(Entry) == 24, "index entry layout");
 typedef struct { uint32_t volume, pad; uint64_t file_id, size, write_time, create_time; } Identity;   // no padding
 // prio: which overlay serves a path two of them give (the higher); romfs-patches 0, the TOTK_ROMFS_MODS manifest 1, a
 // player mod 2 + its distance from the bottom of the order. mod: its index in mods_at + 1, 0 for any other overlay.
-typedef struct { uint64_t index, size; char *path, *name; Identity id; int prio, mod; } Overlay;
+typedef struct {
+    uint64_t index, size;
+    char *path, *name;
+    Identity id;
+    int prio, mod;
+    uint8_t *prepared;
+} Overlay;
 
 static uint8_t *index_bytes;
 static size_t index_size;
@@ -285,7 +291,7 @@ static int overlay_load(const char *dir, int optional, int prio) {
         }
         char *copy = strdup(file), *rel = strdup(name);
         need(copy && rel, "overlay path copy");
-        overlays[noverlay++] = (Overlay){i, size, copy, rel, id, prio, 0};
+        overlays[noverlay++] = (Overlay){i, size, copy, rel, id, prio, 0, NULL};
         if (!prio) patches_loaded = 1;
         if (noverlay - first <= 16)
             rt_log("RomFS overlay: %s (%llu bytes) %s", name, size, add ? "is added" : "replaces the original");
@@ -448,7 +454,7 @@ static int mod_walk_cb(const char *leaf, int kind, uint64_t size, void *ctx) {
     plat_file_close(f);
     char *copy = strdup(file), *rp = strdup(i == UINT64_MAX ? path : entry_name(entry(i)));
     need(copy && rp, "overlay path copy");
-    overlay_push((Overlay){i == UINT64_MAX ? ADDED : i, id.size, copy, rp, id, w->prio, w->k + 1});
+    overlay_push((Overlay){i == UINT64_MAX ? ADDED : i, id.size, copy, rp, id, w->prio, w->k + 1, NULL});
     return 1;
 }
 
@@ -623,7 +629,7 @@ static int serve_generated(const char *rel, Overlay *base, void *out, size_t out
         }
         char *name = strdup(rel);
         need(name != NULL, "overlay path copy");
-        overlays[noverlay++] = (Overlay){lower(rel), out_n, copy, name, id};
+        overlays[noverlay++] = (Overlay){.index = lower(rel), .size = out_n, .path = copy, .name = name, .id = id};
     }
     rt_log("RomFS overlay: %s (%zu bytes, %s) replaces %s", file, out_n, what, base ? "the mod's file" : "the original");
     return 1;
@@ -707,6 +713,105 @@ static int packs_open(Packs *ps) {
 static void packs_close(Packs *ps) {
     for (int i = 0; i < ps->n; i++) ZSTD_freeDDict(ps->dict[i]);
     ZSTD_freeDCtx(ps->dctx);
+}
+
+static uint32_t anim_u32(const uint8_t *at) {
+    return (uint32_t)at[0] | (uint32_t)at[1] << 8 | (uint32_t)at[2] << 16 | (uint32_t)at[3] << 24;
+}
+
+static uint16_t anim_u16(const uint8_t *at) {
+    return (uint16_t)(at[0] | at[1] << 8);
+}
+
+static int anim_range(size_t size, size_t start, size_t bytes) {
+    return start <= size && bytes <= size - start;
+}
+
+// Apply the capture-timing change from make_romfs_patches.py when a mod supplies the Common archive.
+// BFLAN stores each pane's visibility as a stepped track. An unchanged capture track has two keys at frames 0 and 1.
+static int quick_menu_keys(uint8_t *section, size_t size, int autobuild) {
+    if (size < 20) return 0;
+    size_t count = anim_u16(section + 14), table = anim_u32(section + 16);
+    if (!anim_range(size, table, count * 4)) return 0;
+    int changed = 0;
+    for (size_t i = 0; i < count; i++) {
+        size_t begin = anim_u32(section + table + 4 * i);
+        if (!anim_range(size, begin, 32)) continue;
+        uint8_t *pane = section + begin;
+        int capture = !memcmp(pane, "C_CaptureBG_00", sizeof "C_CaptureBG_00");
+        int clear = !memcmp(pane, "C_CaptureClearBG_00", sizeof "C_CaptureClearBG_00") ||
+                    !memcmp(pane, "P_CaptureClearBG_00", sizeof "P_CaptureClearBG_00");
+        if ((!capture && (autobuild || !clear)) || !anim_range(size, begin + 32, 4ull * pane[28])) continue;
+        for (unsigned t = 0; t < pane[28]; t++) {
+            size_t tag = begin + anim_u32(pane + 32 + 4 * t);
+            if (!anim_range(size, tag, 8) || memcmp(section + tag, "FLVI", 4)) continue;
+            unsigned groups = section[tag + 4];
+            if (!anim_range(size, tag + 8, 4ull * groups)) continue;
+            for (unsigned g = 0; g < groups; g++) {
+                size_t track = tag + anim_u32(section + tag + 8 + 4 * g);
+                if (!anim_range(size, track, 12) || section[track + 2] != 1 || anim_u16(section + track + 4) != 2)
+                    continue;
+                size_t keys = track + anim_u32(section + track + 8);
+                if (!anim_range(size, keys, 16)) continue;
+                uint8_t *key = section + keys;
+                if (anim_u32(key) || anim_u16(key + 4) || anim_u32(key + 8) != 0x3f800000u || anim_u16(key + 12) != 1)
+                    continue;
+                memset(key + 8, 0, 4);
+                changed++;
+            }
+        }
+    }
+    return changed;
+}
+
+static void quick_menu_member(const char *name, const uint8_t *data, size_t size, void *ctx) {
+    int autobuild = !strcmp(name, "anim/AutoBuilder_00_In.bflan");
+    if ((!autobuild && strcmp(name, "anim/ShortCutBG_00_In.bflan")) ||
+        size < 20 || memcmp(data, "FLAN\xff\xfe", 6))
+        return;
+    unsigned sections = anim_u16(data + 16);
+    for (size_t off = 20; sections-- && anim_range(size, off, 8);) {
+        size_t length = anim_u32(data + off + 4);
+        if (length < 8 || !anim_range(size, off, length)) break;
+        if (!memcmp(data + off, "pai1", 4))
+            *(int *)ctx += quick_menu_keys((uint8_t *)data + off, length, autobuild);
+        off += length;
+    }
+}
+
+static void quick_menu_overlay(void) {
+    if (rt_game_version != 121) return;
+    for (size_t i = 0; i < noverlay; i++) {
+        Overlay *o = &overlays[i];
+        if (!o->prio || strcmp(o->name, "UI/LayoutArchive/Common.Product.110.Nin_NX_NVN.blarc.zs")) continue;
+        uint64_t compressed_size = 0;
+        void *compressed = plat_file_read(o->path, &compressed_size);
+        if (!compressed) return;
+        Packs packs = {0};
+        if (ZSTD_getDictID_fromFrame(compressed, (size_t)compressed_size)) packs_open(&packs);
+        else packs.dctx = ZSTD_createDCtx();
+        size_t raw_size = 0;
+        uint8_t *raw = pack_unpack(&packs, compressed, (size_t)compressed_size, &raw_size);
+        packs_close(&packs);
+        free(compressed);
+        if (!raw) return;
+        int changed = 0;
+        if (restbl_sarc_each(raw, raw_size, quick_menu_member, &changed) && changed) {
+            size_t capacity = ZSTD_compressBound(raw_size);
+            uint8_t *out = malloc(capacity);
+            size_t written = out ? ZSTD_compress(out, capacity, raw, raw_size, 5) : 0;
+            if (written && !ZSTD_isError(written)) {
+                uint8_t *trimmed = realloc(out, written);
+                o->prepared = trimmed ? trimmed : out;
+                o->size = written;
+                rt_log("RomFS overlay: repaired %d quick menu capture keys in %s", changed, o->name);
+            } else {
+                free(out);
+            }
+        }
+        free(raw);
+        return;
+    }
 }
 
 // Overlay o (a pack) and the game's copy of it, decompressed; NULL when o cannot be read or unpacked. *orig stays NULL
@@ -1282,6 +1387,7 @@ static void overlay_init(void) {
     overlay_contest();
     mods_overlay_log();
     restbl_overlay();
+    quick_menu_overlay();
     lw_count_end(LW_FILES);
     heapdef_overlay();
     camera_overlay();
@@ -1757,7 +1863,7 @@ uint32_t romfs_open(uint64_t *out, const char *path, int mode) {
 
 // The handle's index row (an added file's is empty: its bytes are all in its overlay), and where its bytes come from:
 // the overlay file, or the original's range of the image.
-static int handle_source(uint64_t h, PlatFile **f, uint64_t *base, uint64_t *size) {
+static int handle_source(uint64_t h, PlatFile **f, uint64_t *base, uint64_t *size, const uint8_t **prepared) {
     if (!romfs_handle(h)) return 0;
     uint64_t j = h - ROMFS_HANDLE_BASE;
     plat_mutex_lock_shared(&lock);
@@ -1766,6 +1872,7 @@ static int handle_source(uint64_t h, PlatFile **f, uint64_t *base, uint64_t *siz
     PlatFile *of = handle_file[j];
     plat_mutex_unlock_shared(&lock);
     if (!i) return 0;
+    if (prepared) *prepared = ov ? overlays[ov - 1].prepared : image_map;
     if (ov) {
         *f = of;
         *base = 0;
@@ -1782,11 +1889,12 @@ static int handle_source(uint64_t h, PlatFile **f, uint64_t *base, uint64_t *siz
 uint32_t romfs_read(uint64_t *out, uint64_t h, int64_t offset, void *buffer, uint64_t size) {
     PlatFile *f;
     uint64_t base, fsize;
-    if (!out || offset < 0 || !handle_source(h, &f, &base, &fsize)) return FS_R_INVALID;
+    const uint8_t *prepared;
+    if (!out || offset < 0 || !handle_source(h, &f, &base, &fsize, &prepared)) return FS_R_INVALID;
     if ((uint64_t)offset > fsize || (!buffer && size)) return FS_R_INVALID;
     uint64_t n = size < fsize - (uint64_t)offset ? size : fsize - (uint64_t)offset, done = 0;
-    if (f == image && image_map) {
-        memcpy(buffer, image_map + base + (uint64_t)offset, (size_t)n);
+    if (prepared && n) {
+        memcpy(buffer, prepared + base + (uint64_t)offset, (size_t)n);
         done = n;
     }
     while (done < n) {
@@ -1807,7 +1915,7 @@ uint32_t romfs_read(uint64_t *out, uint64_t h, int64_t offset, void *buffer, uin
 uint32_t romfs_size(int64_t *out, uint64_t h) {
     PlatFile *f;
     uint64_t base, size;
-    if (!out || !handle_source(h, &f, &base, &size)) return FS_R_INVALID;
+    if (!out || !handle_source(h, &f, &base, &size, NULL)) return FS_R_INVALID;
     *out = (int64_t)size;
     return 0;
 }
@@ -1815,7 +1923,7 @@ uint32_t romfs_size(int64_t *out, uint64_t h) {
 void romfs_close(uint64_t h) {
     PlatFile *f;
     uint64_t base, size;
-    if (!handle_source(h, &f, &base, &size))
+    if (!handle_source(h, &f, &base, &size, NULL))
         rt_fatal("RomFS: close of invalid file handle %#llx", (unsigned long long)h);
     uint64_t j = h - ROMFS_HANDLE_BASE;
     plat_mutex_lock(&lock);

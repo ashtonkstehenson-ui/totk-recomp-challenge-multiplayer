@@ -29,6 +29,12 @@ typedef int Sock;
 #include "achievements.h"
 #include "cfg.h"
 #include "host.h"
+#include "mp_world.h"
+#include "mp_revive.h"
+#include "mp_campaign.h"
+#include "mp_world_field.h"
+#include "mp_world_clock.h"
+#include "mp_cart.h"
 #include "platform/platform.h"
 #include "ui_text.h"
 #include "voice.h"
@@ -414,7 +420,11 @@ void mp_local_notice(const char *text) {
 // life would reach zero the strike leaves him one quarter, the life comes back full 1.2 s later and the room is told
 // the friend won: nobody really dies.
 static struct { char name[MP_NAME_MAX]; int on; } friend_duel[MP_MAX_PLAYERS];
+// Each active strike belongs to this connection and this consenting opponent.
+static struct { char name[MP_NAME_MAX], anim[MP_ANIM_MAX]; float frame; uint64_t began; int hit, quarters; float reach; } sw[MP_MAX_PLAYERS];
 static int duel_sent = -1;   // whether this game's duel is on, as the room last heard (-1: not told on this connection)
+static int32_t practice_duel_life = MP_PRACTICE_DUEL_MAX;
+static uint64_t practice_reset_at;
 
 typedef struct { const char *prefix; int quarters; float reach; } Strike;
 static const Strike kStrikes[] = {
@@ -439,9 +449,25 @@ static int duel_on(const char *name) {
     return 0;
 }
 
+static int in_roster(const char *name) {
+    for (int i = 0; i < view.nplayers; i++)
+        if (!strcmp(view.players[i].name, name)) return 1;
+    return 0;
+}
+
+static void prune_duels(void) {
+    for (int i = 0; i < MP_MAX_PLAYERS; i++) {
+        if (friend_duel[i].name[0] && !in_roster(friend_duel[i].name))
+            memset(&friend_duel[i], 0, sizeof friend_duel[i]);
+        if (sw[i].name[0] && !in_roster(sw[i].name))
+            memset(&sw[i], 0, sizeof sw[i]);
+    }
+}
+
 static void set_duel(const char *name, int on) {   // under the lock
     int slot = -1, free_slot = -1;
     for (int i = 0; i < MP_MAX_PLAYERS; i++) {
+        if (!on && !strcmp(sw[i].name, name)) memset(&sw[i], 0, sizeof sw[i]);
         if (!strcmp(friend_duel[i].name, name)) slot = i;
         if (!friend_duel[i].name[0] && free_slot < 0) free_slot = i;
     }
@@ -450,35 +476,49 @@ static void set_duel(const char *name, int on) {   // under the lock
     friend_duel[slot].on = on;
 }
 
-static void place_at(int k, uint64_t now, float pos[3], float vel[3], float *yaw, char anim[MP_ANIM_MAX], float rot[4],
+static const PosSample *place_at(int k, uint64_t now, float pos[3], float vel[3], float *yaw, char anim[MP_ANIM_MAX], float rot[4],
                      float frames[3], LinkBody *body, int *has_body);
 
 static int send_line(Sock s, int nfields, const char *const *fields);
 
 // Each friend's strike under way: its animation, when it began, whether it has hit. The room's thread, each POS tick.
 static int duel_tick(Sock s, uint64_t now) {
-    static struct { char name[MP_NAME_MAX], anim[MP_ANIM_MAX]; float frame; uint64_t began; int hit, quarters; float reach; } sw[MP_MAX_PLAYERS];
     static uint64_t refill_at;   // a lost duel: when the life comes back full
     if (refill_at && now >= refill_at) {
         int life = 0, max_life = 0;
         if (game_player_life(&life, &max_life)) game_player_life_set(max_life > 0 ? max_life : 12);
         refill_at = 0;
     }
-    if (!cfg_bool("TOTK_MP_DUEL")) return 1;
+    int enabled = cfg_bool("TOTK_MP_DUEL");
+    int practice = rt_game_version == 121;
+    if (practice && (!enabled || (practice_reset_at && now >= practice_reset_at))) {
+        plat_xchg32(&practice_duel_life, MP_PRACTICE_DUEL_MAX);
+        practice_reset_at = 0;
+    }
+    if (!enabled) {
+        memset(sw, 0, sizeof sw);
+        return 1;
+    }
     float me[3], my_yaw;
     if (!game_player_pose(me, &my_yaw)) return 1;
+    int practice_opponent = 0;
     for (int k = 0; k < MP_MAX_PLAYERS; k++) {
         float pos[3], vel[3], yaw = NAN, rot[4] = {0, 0, 0, 1}, frames[3];
         char anim[MP_ANIM_MAX], name[MP_NAME_MAX];
         plat_mutex_lock(&lock);
-        int live = friend_pos[k].name[0] && friend_pos[k].n > 0 && now - friend_pos[k].at_ms < POS_STALE_MS &&
+        uint64_t pose_age = now - friend_pos[k].at_ms;
+        int live = friend_pos[k].name[0] && friend_pos[k].n > 0 && pose_age < POS_STALE_MS &&
                    duel_on(friend_pos[k].name);
         if (live) {
             place_at(k, now, pos, vel, &yaw, anim, rot, frames, NULL, NULL);
             snprintf(name, sizeof name, "%s", friend_pos[k].name);
         }
         plat_mutex_unlock(&lock);
-        if (!live) continue;
+        if (!live) {
+            if (sw[k].name[0]) memset(&sw[k], 0, sizeof sw[k]);
+            continue;
+        }
+        practice_opponent = 1;
         int quarters = 0;
         const Strike *st = strike_of(anim, &quarters);
         float frame = isfinite(frames[0]) ? frames[0] : 0;
@@ -492,7 +532,9 @@ static int duel_tick(Sock s, uint64_t now) {
             sw[k].began = now, sw[k].hit = 0, sw[k].quarters = quarters, sw[k].reach = st->reach;
         }
         sw[k].frame = frame;
-        if (sw[k].hit || now - sw[k].began < 150) continue;
+        uint64_t strike_age = now - sw[k].began;
+        if (sw[k].hit || pose_age > POS_AHEAD_MS || strike_age < 150 ||
+            (practice && (strike_age > 500 || practice_reset_at))) continue;
         // within reach, and facing Link: the friend's forward (their rotation's local +z) against the way to him
         float dx = me[0] - pos[0], dz = me[2] - pos[2], dist = sqrtf(dx * dx + dz * dz);
         float qx = rot[0], qy = rot[1], qz = rot[2], qw = rot[3];
@@ -509,10 +551,21 @@ static int duel_tick(Sock s, uint64_t now) {
             rt_log("mp: duel: %s's %s blocked (%.1f m)", name, sw[k].anim, dist);
             continue;
         }
-        int life = 0, max_life = 0;
-        if (!game_player_life(&life, &max_life)) continue;
         char q[16];
         snprintf(q, sizeof q, "%d", sw[k].quarters);
+        if (practice) {
+            // 1.2.1 sparring has its own life pool. Story health and save data belong to the local game.
+            int life = __atomic_load_n(&practice_duel_life, __ATOMIC_RELAXED);
+            int remaining = life > sw[k].quarters ? life - sw[k].quarters : 0;
+            plat_xchg32(&practice_duel_life, remaining);
+            if (!remaining) practice_reset_at = now + 1200;
+            const char *act[] = {"ACT", remaining ? "hit" : "duel", name, q};
+            if (!send_line(s, remaining ? 4 : 3, act)) return 0;
+            rt_log("mp: practice duel: %s's %s hit (%.1f m): %d -> %d quarters", name, sw[k].anim, dist, life, remaining);
+            continue;
+        }
+        int life = 0, max_life = 0;
+        if (!game_player_life(&life, &max_life)) continue;
         if (life - sw[k].quarters <= 0) {   // the duel lost: a last blow to one quarter, the life back full, the room told
             if (hit_hook_strike(pos, life > 1 ? life - 1 : 0)) refill_at = now + 1200;
             else game_player_life_set(max_life > 0 ? max_life : 12);
@@ -526,12 +579,16 @@ static int duel_tick(Sock s, uint64_t now) {
         rt_log("mp: duel: %s's %s hit (%.1f m): %d -> %d quarters", name, sw[k].anim, dist, life,
                life - sw[k].quarters <= 0 ? max_life : life - sw[k].quarters);
     }
+    if (practice && !practice_opponent) {
+        plat_xchg32(&practice_duel_life, MP_PRACTICE_DUEL_MAX);
+        practice_reset_at = 0;
+    }
     return 1;
 }
 
-// The prologue is over: Link has woken on the Great Sky Island in the newest save. Rooms are for the open game, so
-// the client waits until then (MP_LOCKED). Without achievements loaded no save is read: the gate stays open.
-static int island_reached(void) {
+// Standard rooms open once Link has woken on Great Sky Island. The 1.2.1 prologue preview opens before that save.
+static int room_unlocked(void) {
+    if (rt_game_version == 121 && cfg_bool("TOTK_MP_PROLOGUE")) return 1;
     AchStats st;
     ach_stats(&st);
     return st.awake == 1 || (st.awake < 0 && ach_count() == 0);
@@ -594,34 +651,29 @@ static int send_pos(Sock s, const float p[3], float yaw, const float q[4], int64
 // What Link carries (game_player_gear) as a POS line's field: per LF_GEAR_* item "actor@a:e;e;..." where a is the bone
 // it hangs from (link_gear_anchor, LF_ANCHOR_*) and each e a palette entry in that bone's space "qx,qy,qz,qw,x,y,z"
 // (rotation, place in millimetres); "actor" alone for the arrow (the figure draws it on the string); "" for none, all
-// joined by '|'. An item not found yet stays out (no guess in the wrong hand); one lost for a moment keeps its last
-// place on its bone while the game looks for it again. pal: Link's body palette (npal entries, actor space).
+// joined by '|'. Each item needs a current transform on this body's palette.
 static void gear_text(char *out, size_t cap, const float *pal, int npal) {
     static GameGear g[LF_GEAR];
-    static struct { char actor[48]; int anchor, n; float rel[LF_GEAR_BONES][12]; } last[LF_GEAR];
-    int n = game_player_gear(g, LF_GEAR), any = 0;
+    int n = game_player_gear(g, LF_GEAR), any = 0, bow_drawn = 0;
     size_t len = 0;
     out[0] = 0;
     for (int k = 0; k < LF_GEAR && len + 2 < cap; k++) {
         if (k) out[len++] = '|', out[len] = 0;
         if (k >= n || !g[k].model[0]) continue;
         if (k == LF_GEAR_ARROW) {
+            if (!bow_drawn) continue;
             len += (size_t)snprintf(out + len, cap - len, "%s", g[k].model);
             any = 1;
             continue;
         }
         float inv[12];
         int anchor = g[k].n > 0 && npal > 0 ? link_gear_anchor(pal, npal, g[k].m[0], inv) : -1;
-        if (anchor >= 0) {   // into the bone's space, kept
-            snprintf(last[k].actor, sizeof last[k].actor, "%s", g[k].model);
-            last[k].anchor = anchor, last[k].n = g[k].n;
-            for (int e = 0; e < g[k].n; e++) link_figure_mul34(inv, g[k].m[e], last[k].rel[e]);
-        } else if (strcmp(last[k].actor, g[k].model) || !last[k].n)
-            continue;   // not found yet
-        len += (size_t)snprintf(out + len, cap - len, "%s@%d:", last[k].actor, last[k].anchor);
-        for (int e = 0; e < last[k].n && len + 48 < cap; e++) {
-            float qq[4];
-            const float *m = last[k].rel[e];
+        if (anchor < 0 || (g[k].sheathed && anchor != LF_ANCHOR_BACK)) continue;
+        if (k == LF_GEAR_BOW) bow_drawn = anchor == LF_ANCHOR_WRIST_L;
+        len += (size_t)snprintf(out + len, cap - len, "%s@%d:", g[k].model, anchor);
+        for (int e = 0; e < g[k].n && len + 48 < cap; e++) {
+            float qq[4], m[12];
+            link_figure_mul34(inv, g[k].m[e], m);
             link_figure_quat_of(m, qq);
             len += (size_t)snprintf(out + len, cap - len, "%s%.3f,%.3f,%.3f,%.3f,%d,%d,%d", e ? ";" : "", qq[0], qq[1], qq[2], qq[3],
                                     (int)lrintf(m[3] * 1000), (int)lrintf(m[7] * 1000), (int)lrintf(m[11] * 1000));
@@ -632,8 +684,7 @@ static void gear_text(char *out, size_t cap, const float *pal, int npal) {
     if (!any) out[0] = 0;
 }
 
-// A POS line's gear field into names (LF_GEAR_* actors, "" none) and the body's gear places. An entry with the
-// actor alone (a game or a test that sends no body pose) names the item: the figure holds it in the hand.
+// Read names and attachments from the same POS sample. The arrow needs a drawn bow on this pose.
 static void gear_parse(const char *text, char names[LF_GEAR][48], LinkBody *body) {
     memset(names, 0, LF_GEAR * 48);
     memset(body->gear_n, 0, sizeof body->gear_n);
@@ -661,6 +712,10 @@ static void gear_parse(const char *text, char names[LF_GEAR][48], LinkBody *body
         }
         p = end ? end + 1 : NULL;
     }
+    for (int k = 0; k < LF_GEAR_ARROW; k++)
+        if (!body->gear_n[k] || body->gear_anchor[k] < 0 || body->gear_anchor[k] >= LF_ANCHORS) names[k][0] = 0;
+    if (!names[LF_GEAR_BOW][0] || body->gear_anchor[LF_GEAR_BOW] != LF_ANCHOR_WRIST_L)
+        names[LF_GEAR_ARROW][0] = 0;
 }
 
 // host[:port] into a connected socket, or SOCK_BAD with *why set.
@@ -734,6 +789,80 @@ static const char *rarity_name(int r) {
     return r >= 0 && r < 5 ? n[r] : "common";
 }
 
+// Only the network thread accesses this state. The bit order is the achievement1 protocol.
+static const char *const challenge_ids[] = {"mp_primeiro_contato", "mp_trio", "mp_tagarela",
+    "mp_voz", "mp_companhia", "mp_encontro", "mp_guia"};
+static struct {
+    char identity[704];
+    const char *server;
+    unsigned seen, pending;
+    int enabled, tier_baseline;
+    uint64_t next_check;
+} challenge;
+
+static unsigned challenge_unlocked(void) {
+    unsigned mask = 0;
+    for (unsigned i = 0; i < sizeof challenge_ids / sizeof *challenge_ids; ++i) {
+        AchView a;
+        if (ach_get(ach_find(challenge_ids[i]), &a) && a.multiplayer && a.unlocked) mask |= 1u << i;
+    }
+    return mask;
+}
+
+static void challenge_join(const char *player, const char *room, int enabled) {
+    char identity[sizeof challenge.identity];
+    snprintf(identity, sizeof identity, "%s\t%s\t%s", challenge.server, player, room);
+    if (strcmp(identity, challenge.identity)) {
+        memcpy(challenge.identity, identity, strlen(identity) + 1);
+        challenge.pending = 0;
+    }
+    challenge.enabled = enabled;
+    challenge.tier_baseline = -1;
+    challenge.seen = enabled ? challenge_unlocked() : 0;
+    challenge.next_check = 0;
+}
+
+static void challenge_tiers(int tiers) {
+    if (!challenge.enabled) {
+        ach_mp_max("tiers", tiers);
+        return;
+    }
+    if (tiers <= challenge.tier_baseline) return;
+    if (challenge.tier_baseline >= 0) ach_mp_add("tiers", tiers - challenge.tier_baseline);
+    challenge.tier_baseline = tiers;
+}
+
+static void challenge_capture(void) {
+    if (!challenge.enabled) return;
+    unsigned unlocked = challenge_unlocked();
+    challenge.pending |= unlocked & ~challenge.seen;
+    challenge.seen |= unlocked;
+}
+
+static int challenge_poll(Sock s, uint64_t now) {
+    if (!challenge.enabled || now < challenge.next_check) return 1;
+    challenge.next_check = now + 1000;
+    challenge_capture();
+    if (!challenge.pending) return 1;
+    char mask[12];
+    snprintf(mask, sizeof mask, "%u", challenge.pending);
+    const char *fields[] = {"CHALLENGE_EARN", mask};
+    return send_line(s, 2, fields);
+}
+
+static int challenge_message(int n, char *const *fields, const char *player) {
+    if (n >= 3 && !strcmp(fields[0], "WELCOME")) {
+        challenge_join(player, fields[2], n >= 4 && !strcmp(fields[3], "achievement1"));
+    } else if (n == 2 && !strcmp(fields[0], "CHALLENGE_ACK")) {
+        char extra;
+        unsigned mask;
+        if (challenge.enabled && sscanf(fields[1], "%u%c", &mask, &extra) == 1 &&
+                mask < (1u << (sizeof challenge_ids / sizeof *challenge_ids))) challenge.pending &= ~mask;
+        return 1;
+    }
+    return 0;
+}
+
 // One line from the room.
 static void on_line(char *line, Sock s) {
     char *f[4 + 2 * (MP_MAX_PLAYERS * (2 + MP_STATS))];
@@ -741,6 +870,44 @@ static void on_line(char *line, Sock s) {
     f[n++] = line;
     for (char *p = line; *p && n < cap; p++)
         if (*p == '\t') *p = 0, f[n++] = p + 1;
+    if (challenge_message(n, f, me)) return;
+    if (mp_world_clock_message(n, f)) return;
+    if (mp_cart_message(n, f)) return;
+    if (!strcmp(f[0], "WORLD")) {
+        mp_world_message(n, f);
+        mp_field_message(n, f);
+        if (n == 2 && *mp_field_capability() && !strcmp(f[1], mp_field_capability())) {
+            const char *cart[] = {"CART_ENABLE", "cart1"};
+            send_line(s, 2, cart);
+            const char *focus[] = {"WFOCUS_ENABLE", "focus1"};
+            send_line(s, 2, focus);
+            const char *timing[] = {"WTIME_ENABLE", "ticks1"};
+            send_line(s, 2, timing);
+            const char *environment[] = {"ENV_ENABLE", "climate1"};
+            send_line(s, 2, environment);
+            const char *props[] = {"CART_ENABLE", "prop2"};
+            send_line(s, 2, props);
+        }
+        mp_revive_message(n, f);
+        mp_campaign_message(n, f);
+        return;
+    }
+    if (!strcmp(f[0], "CFLAG")) {
+        mp_campaign_message(n, f);
+        return;
+    }
+    if (!strcmp(f[0], "RSTATE") || !strcmp(f[0], "RGO")) {
+        mp_revive_message(n, f);
+        return;
+    }
+    if (!strcmp(f[0], "WLIFE")) {
+        mp_world_message(n, f);
+        return;
+    }
+    if (!strcmp(f[0], "WROLE") || !strcmp(f[0], "WPOSE") || !strcmp(f[0], "WFOCUS") || !strcmp(f[0], "WBOSS")) {
+        mp_field_message(n, f);
+        return;
+    }
     if (!strcmp(f[0], "POS") && n >= 5) {   // POS player x y z [yaw t [anim [quat [sfx]]]]: an older game, the place alone
         uint64_t now = plat_now_ms();
         PosSample smp;
@@ -784,7 +951,7 @@ static void on_line(char *line, Sock s) {
         if (!fresh) {   // the sender's clock went back (their game restarted), or they travelled: start over
             const PosSample *last = &friend_pos[slot].ring[(friend_pos[slot].head + POS_RING - 1) % POS_RING];
             float d = hypotf(smp.pos[0] - last->pos[0], smp.pos[2] - last->pos[2]) + fabsf(smp.pos[1] - last->pos[1]);
-            if (smp.t <= last->t || smp.t - last->t > 60000 || d > 50) fresh = 1;
+            if (smp.t <= last->t || smp.t - last->t > 2*POS_IDLE_MS || d > 50) fresh = 1;
         }
         if (fresh) friend_pos[slot].n = 0, friend_pos[slot].head = 0, friend_pos[slot].offset = (int64_t)now - smp.t;
         // the delivery time drifts and jitters: the offset follows the quickest delivery, and creeps back up slowly
@@ -869,6 +1036,12 @@ static void on_line(char *line, Sock s) {
             for (int k = 0; k < MP_STATS; k++) p->stats[k] = atoi(f[at + 2 + k]);
             at += 2 + MP_STATS;
         }
+        for (int k = 0; k < MP_MAX_PLAYERS; k++) {
+            if (friend_look[k].name[0] && !in_roster(friend_look[k].name)) friend_look[k].name[0] = 0;
+            if (!friend_pos[k].n) continue;
+            if (!in_roster(friend_pos[k].name)) friend_pos[k].n = 0, friend_pos[k].at_ms = 0;
+        }
+        prune_duels();
         ach_mp_max("players", view.nplayers);
     } else if (!strcmp(f[0], "SLOTS") && n >= 2) {   // SLOTS count (name slot)...: each player's colour slot
         for (int i = 0, at = 2; i < atoi(f[1]) && at + 1 < n; i++, at += 2) {
@@ -893,7 +1066,7 @@ static void on_line(char *line, Sock s) {
             for (int k = 0; k < MP_TIERS; k++) t->target[k] = atoi(f[at + 3 + k]);
             tiers += t->done;
         }
-        ach_mp_max("tiers", tiers);
+        challenge_tiers(tiers);
     } else if (!strcmp(f[0], "CHAT") && n >= 3) {
         add_line(MP_LINE_CHAT, f[1], f[2], "", "", strcmp(f[1], me) != 0);   // the room echoes our own lines
     } else if (!strcmp(f[0], "ACH") && n >= 5) {   // ACH from id name rarity
@@ -929,7 +1102,11 @@ static void conn_settings(char *out, size_t cap) {
 }
 
 static void session(const char *server) {
+    challenge.server = server;
+    challenge.enabled = 0;
     const char *why = NULL;
+    mp_world_clock_reset();
+    mp_cart_reset();
     set_state(MP_CONNECTING, NULL);
     Sock s = dial(server, &why);
     if (s == SOCK_BAD) {
@@ -942,19 +1119,32 @@ static void session(const char *server) {
         const char *u = getenv("USERNAME");
         field(name, sizeof name, u && *u ? u : "Link");
     }
-    const char *hello[] = {"HELLO", PROTOCOL, name, cfg_value("TOTK_MP_PASSWORD")};
-    if (!send_line(s, 4, hello)) {
+    const char *world = mp_world_capability();
+    const char *field_sync = *world ? mp_field_capability() : "";
+    const char *revive = *world ? mp_revive_capability() : "";
+    const char *campaign = *world ? mp_campaign_capability() : "";
+    const char *hello[] = {"HELLO", PROTOCOL, name, cfg_value("TOTK_MP_PASSWORD"), world, field_sync, revive, campaign};
+    int hello_count = *campaign ? 8 : (*revive ? 7 : (*field_sync ? 6 : (*world ? 5 : 4)));
+    if (!send_line(s, hello_count, hello)) {
         sock_close(s);
         set_state(MP_RETRYING, "connect");
         return;
     }
     plat_mutex_lock(&lock);
     room_name(me, sizeof me, name);
+    memset(friend_duel, 0, sizeof friend_duel);
+    memset(sw, 0, sizeof sw);
+    memset(friend_pos, 0, sizeof friend_pos);
+    memset(friend_look, 0, sizeof friend_look);
     snprintf(view.me, sizeof view.me, "%s", me);
     plat_mutex_unlock(&lock);
     rt_log("mp: connected to %s as %s", server, name);
     duel_sent = -1;   // the new connection is told
+    plat_xchg32(&practice_duel_life, MP_PRACTICE_DUEL_MAX);
+    practice_reset_at = 0;
     unsigned sent_gen = 0, sent_look = 0, ver = cfg_version();
+    uint64_t next_look = 0;
+    char live_sent[3][48] = {{0}};
     char settings[512], now_settings[512];
     conn_settings(settings, sizeof settings);
     uint64_t last_ping = plat_now_ms(), minute_at = 0, pos_at = 0, sent_at = 0, gate_at = plat_now_ms();
@@ -974,7 +1164,7 @@ static void session(const char *server) {
     while (alive && plat_cas32(&kick, 0, 0) == 0) {
         if (plat_now_ms() - gate_at > 2000) {   // a new game went back to the prologue: leave the room
             gate_at = plat_now_ms();
-            if (!island_reached()) break;
+            if (!room_unlocked()) break;
         }
         if (cfg_version() != ver) {
             ver = cfg_version();
@@ -1007,6 +1197,26 @@ static void session(const char *server) {
         plat_mutex_unlock(&lock);
         if (refused) break;
         if (!joined) continue;
+        if (!challenge_poll(s, plat_now_ms())) break;
+        if (*world) {
+            char outgoing[MP_FIELD_PACKET];
+            uint64_t now = plat_now_ms();
+            mp_world_poll(now);
+            for (int i = 0; alive && *field_sync && i < 8 && mp_cart_next(outgoing, now); i++)
+                alive = send_all(s, outgoing, strlen(outgoing));
+            for (int i = 0; alive && i < 16 && mp_world_next(outgoing); i++)
+                alive = send_all(s, outgoing, strlen(outgoing));
+            for (int i = 0; alive && *field_sync && i < 8 && mp_field_next(outgoing, now); i++)
+                alive = send_all(s, outgoing, strlen(outgoing));
+            if (alive && *revive && mp_revive_next(outgoing, now))
+                alive = send_all(s, outgoing, strlen(outgoing));
+            if (alive && *campaign && mp_campaign_next(outgoing, now))
+                alive = send_all(s, outgoing, strlen(outgoing));
+            if (!alive) break;
+        }
+        char clock[MP_WORLD_CLOCK_PACKET];
+        int clock_len = mp_world_clock_packet(clock, plat_now_ms());
+        if (clock_len > 0 && !send_all(s, clock, (size_t)clock_len)) break;
         if (!minute_at) minute_at = plat_now_ms();
         if (plat_now_ms() - minute_at >= 60000) {   // time in the room, for the multiplayer achievements
             minute_at += 60000;
@@ -1100,14 +1310,15 @@ static void session(const char *server) {
         }
         // the armor Link wears: read live from the game each second (game_player_armor), sent when it changes; where
         // that cannot be read (another game version), what the last save read says
-        static uint64_t look_at;
-        static char live_sent[3][48];
-        static int live_ok;
         char live[3][48] = {{0}};   // zeroed: compared whole with what went last
-        if (alive && plat_now_ms() - look_at >= 1000) look_at = plat_now_ms(), live_ok = game_player_armor(live);
-        else live_ok = 0;
+        int live_ok = 0;
+        uint64_t look_now = plat_now_ms();
+        if (alive && look_now >= next_look) {
+            next_look = look_now + 1000;
+            live_ok = game_player_armor(live);
+        }
         if (live_ok) {
-            if (memcmp(live, live_sent, sizeof live) || !sent_look) {
+            if (memcmp(live, live_sent, sizeof live) || sent_look != ~0u) {
                 const char *line[] = {"LOOK", live[0], live[1], live[2]};
                 alive = send_line(s, 4, line);
                 rt_log("mp: wearing head '%s' upper '%s' lower '%s'", live[0], live[1], live[2]);
@@ -1274,12 +1485,21 @@ static void session(const char *server) {
             last_ping = plat_now_ms();
         }
     }
+    mp_world_clock_reset();
+    challenge_capture();
+    challenge.enabled = 0;
+    if (*world) mp_world_closed();
+    if (*field_sync) mp_field_closed();
+    mp_cart_reset();
+    if (*revive) mp_revive_closed();
+    if (*campaign) mp_campaign_closed();
     sock_close(s);
     voice_connected(0);
     plat_mutex_lock(&lock);
     if (view.state != MP_REFUSED) view.state = MP_RETRYING, snprintf(view.error, sizeof view.error, "lost");
     view.ping_ms = 0;
     view.nplayers = 0;
+    for (int k = 0; k < MP_MAX_PLAYERS; k++) friend_pos[k].n = 0, friend_pos[k].at_ms = 0;
     plat_mutex_unlock(&lock);
     rt_log("mp: disconnected from %s", server);
 }
@@ -1311,7 +1531,7 @@ static void thread_main(void *arg) {
             plat_sleep_ms(500);
             continue;
         }
-        if (!island_reached()) {
+        if (!room_unlocked()) {
             set_state(MP_LOCKED, NULL);
             plat_sleep_ms(1000);
             continue;
@@ -1356,7 +1576,7 @@ static void sample_quat(const PosSample *s, float q[4]) {
 // frames: the frame of the animation shown at t from the two samples around it, as (from, to, u): from + (to - from)
 // u, with to below from when a loop started over between them (the reader, knowing its length, adds it); NAN from
 // when not sent.
-static void place_on(int k, int64_t t, float pos[3], float *yaw, int *held, const char **anim, float rot[4], float frames[3],
+static const PosSample *place_on(int k, int64_t t, float pos[3], float *yaw, int *held, const char **anim, float rot[4], float frames[3],
                      LinkBody *body, int *has_body) {
     int n = friend_pos[k].n, head = friend_pos[k].head;
     const PosSample *ring = friend_pos[k].ring;
@@ -1394,34 +1614,68 @@ static void place_on(int k, int64_t t, float pos[3], float *yaw, int *held, cons
         l = sqrtf(l);
         for (int c = 0; c < 4; c++) rot[c] = l > 1e-6f ? rot[c] / l : (c == 3);
     }
-    if (body) {   // the real pose between the two, or the one there is
-        const PosSample *at = u >= 1 ? b : a;
+    const PosSample *at = u >= 1 ? b : a, *gear_at = at;
+    if (body) {
         *has_body = 1;
-        if (a->has_body && b->has_body) link_body_lerp(&a->body, &b->body, fminf(u, 1.0f), body);
+        if (a->has_body && b->has_body) {
+            link_body_lerp(&a->body, &b->body, fminf(u, 1.0f), body);
+            gear_at = u < .5f ? a : b;
+            for (int g = 0; g < LF_GEAR; g++) {
+                if (!strcmp(a->gear[g], b->gear[g])) continue;
+                memcpy(body->gear_q[g], gear_at->body.gear_q[g], sizeof body->gear_q[g]);
+                memcpy(body->gear_t[g], gear_at->body.gear_t[g], sizeof body->gear_t[g]);
+            }
+        }
         else if (at->has_body) *body = at->body;
         else *has_body = 0;
     }
     for (int c = 0; c < 3; c++) pos[c] = a->pos[c] + (b->pos[c] - a->pos[c]) * u;
-    if (!yaw) return;
+    if (!yaw) return gear_at;
     if (isfinite(a->yaw) && isfinite(b->yaw))
         *yaw = a->yaw + remainderf(b->yaw - a->yaw, 6.2831853f) * fminf(u, 1.0f);
     else
         *yaw = isfinite(b->yaw) ? b->yaw : NAN;
+    return gear_at;
 }
 
 // Friend k's place at this game's time now: POS_DELAY_MS behind the newest sample on the sender's clock. vel (m/s) is
 // the way it went over the last POS_VEL_MS, not over one step: a step is 50 ms and its length jitters with the
 // sender's timing, which would make the figure's gait flicker. 0 once held.
-static void place_at(int k, uint64_t now, float pos[3], float vel[3], float *yaw, char anim[MP_ANIM_MAX], float rot[4],
+static const PosSample *place_at(int k, uint64_t now, float pos[3], float vel[3], float *yaw, char anim[MP_ANIM_MAX], float rot[4],
                      float frames[3], LinkBody *body, int *has_body) {
     int64_t t = (int64_t)now - friend_pos[k].offset - POS_DELAY_MS;
     int held = 0;
     float before[3];
     const char *playing = "";
-    place_on(k, t, pos, yaw, &held, &playing, rot, frames, body, has_body);
+    const PosSample *gear_at = place_on(k, t, pos, yaw, &held, &playing, rot, frames, body, has_body);
     snprintf(anim, MP_ANIM_MAX, "%s", playing);
     place_on(k, t - POS_VEL_MS, before, NULL, NULL, NULL, NULL, NULL, NULL, NULL);
     for (int c = 0; c < 3; c++) vel[c] = held ? 0 : (pos[c] - before[c]) * 1000.0f / POS_VEL_MS;
+    return gear_at;
+}
+
+int mp_pair_matrix(uint64_t now, float matrix[12]) {
+    int found = 0;
+    plat_mutex_lock(&lock);
+    if (view.state == MP_CONNECTED && view.nplayers == 2 && view.me_has_pos) {
+        const char *other = !strcmp(view.players[0].name, me) ? view.players[1].name : view.players[0].name;
+        for (int k = 0; k < MP_MAX_PLAYERS; k++) {
+            if (!friend_pos[k].n || strcmp(friend_pos[k].name, other)) continue;
+            if (now > friend_pos[k].at_ms + POS_IDLE_MS + 500) break;
+            float pos[3], q[4];
+            int64_t t = (int64_t)now - friend_pos[k].offset - POS_DELAY_MS;
+            place_on(k, t, pos, NULL, NULL, NULL, q, NULL, NULL, NULL);
+            float dx = pos[0] - view.me_pos[0], dy = pos[1] - view.me_pos[1], dz = pos[2] - view.me_pos[2];
+            if (dx*dx + dy*dy + dz*dz <= 140.f*140.f) {
+                link_figure_mat_of(q, matrix);
+                for (unsigned i = 0; i < 3; i++) matrix[i*4 + 3] = pos[i];
+                found = 1;
+            }
+            break;
+        }
+    }
+    plat_mutex_unlock(&lock);
+    return found;
 }
 
 int mp_take_sfx(const char *name, char *out, size_t cap) {
@@ -1448,11 +1702,15 @@ int mp_take_sfx(const char *name, char *out, size_t cap) {
 }
 
 void mp_view(MpView *out) {
-    uint64_t now = plat_now_ms();
     plat_mutex_lock(&lock);
+    uint64_t now = plat_now_ms();
     *out = view;
+    out->practice_duel_life = -1;
+    int practice = rt_game_version == 121 && out->state == MP_CONNECTED && cfg_bool("TOTK_MP_DUEL");
     for (int i = 0; i < out->nplayers; i++) {   // the friends' positions, while fresh
         MpPlayer *p = &out->players[i];
+        if (practice && strcmp(p->name, me) && duel_on(p->name))
+            out->practice_duel_life = __atomic_load_n(&practice_duel_life, __ATOMIC_RELAXED);
         p->has_pos = 0, p->yaw = NAN, p->anim[0] = 0, p->rot[0] = p->rot[1] = p->rot[2] = 0, p->rot[3] = 1, p->has_body = 0;
         memset(p->gear, 0, sizeof p->gear);
         p->frames[0] = p->frames[1] = NAN, p->frames[2] = 0;
@@ -1460,14 +1718,19 @@ void mp_view(MpView *out) {
         for (int k = 0; k < MP_MAX_PLAYERS; k++)
             if (friend_pos[k].name[0] && !strcmp(friend_pos[k].name, p->name) && now - friend_pos[k].at_ms < POS_STALE_MS &&
                 friend_pos[k].n > 0) {
-                p->has_pos = 1, place_at(k, now, p->pos, p->vel, &p->yaw, p->anim, p->rot, p->frames, &p->body, &p->has_body);
-                const PosSample *last = &friend_pos[k].ring[(friend_pos[k].head + POS_RING - 1) % POS_RING];
-                memcpy(p->gear, last->gear, sizeof p->gear);
+                p->has_pos = 1;
+                const PosSample *gear_at = place_at(k, now, p->pos, p->vel, &p->yaw, p->anim, p->rot, p->frames, &p->body, &p->has_body);
+                if (p->has_body) memcpy(p->gear, gear_at->gear, sizeof p->gear);
             }
         if (!strcmp(p->name, me) && view.me_has_pos) memcpy(p->pos, view.me_pos, sizeof p->pos), p->has_pos = 1;
         memset(p->look, 0, sizeof p->look);
-        for (int k = 0; k < MP_MAX_PLAYERS; k++)
-            if (friend_look[k].name[0] && !strcmp(friend_look[k].name, p->name)) memcpy(p->look, friend_look[k].look, sizeof p->look);
+        p->has_look = 0;
+        for (int k = 0; k < MP_MAX_PLAYERS; k++) {
+            if (!friend_look[k].name[0] || strcmp(friend_look[k].name, p->name)) continue;
+            memcpy(p->look, friend_look[k].look, sizeof p->look);
+            p->has_look = 1;
+            break;
+        }
     }
     int w = 0;   // markers past their time, or of players gone, drop out
     for (int i = 0; i < out->nmarkers; i++) {

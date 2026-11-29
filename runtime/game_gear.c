@@ -10,13 +10,13 @@
 // (Weapon_Sword_103.Weapon_Sword_103, the model file's). Its skinning palette follows the body's layout:
 // [model+0x4b0]+0x8 on 1.2.1 and [model+0x458]+0x8 on 1.4.3. It holds per entry a
 // row-major 3x4 as the game draws it this frame (the first the model's place; a bow's string bends by the others), in
-// the render origin's frame like Link's body (frame_rate.c game_player_body). No fixed path from Link's actor leads to
-// those objects (anim_probe.c TOTK_ANIM_PROBE=models found a different one each run), so a background search finds them
+// the render origin's frame like Link's body (frame_rate.c game_player_body). On 1.4.3 a background search finds them
 // by name: the name's text in the heap, then the model objects pointing at it, the one nearest Link kept. It runs when
 // the item changes or the kept object stops matching, on a thread of its own that pauses between
 // stretches of memory (it reads gigabytes); after a search that finds nothing the next waits twice as long, up to a
 // minute, and a name's text, which stays put, is looked for once. Each model draws about a render origin of its own
 // on the same 10 m grid as Link's body (the item's and the body's can be a cell apart), so places compare modulo 10 m.
+// On 1.2.1 the EquipmentUser component exposes the equipped actors and whether each is drawn.
 // The model's name is the library's (link_figure_gear_model: the actor's pack's ModelInfo; Weapon_Sword_168, the
 // Wooden Stick, shows Weapon_Sword_103.Weapon_Sword_103); without the library, any model named "<actor>.".
 #include <math.h>
@@ -69,6 +69,33 @@ static int place_of_n(uint64_t model, float *g, int n) {
     return 1;
 }
 static int place_of(uint64_t model, float g[12]) { return place_of_n(model, g, 1); }
+
+typedef struct { uint64_t model; int sheathed; } Equipped;
+
+// QueryEquipmentUserGetDynamicEquipmentGameActorLink exposes eight ActorLinks. Resolve each in the
+// same generation as the native query, then read the state used by QueryIsAttachedEquipmentDrawn.
+static int equipped_models(uint64_t player, Equipped out[8]) {
+    uint64_t components = player ? rd_ptr(player + 0x228) : 0;
+    uint64_t user = components ? rd_ptr(components + 0x230) : 0;
+    int n = 0;
+    for (unsigned i = 0; user && i < 8; i++) {
+        uint64_t link = user + 0x20 + i * 0x18, entry = rd_ptr(link + 8);
+        uint32_t expected, generation, state, lifecycle;
+        if (!entry || !rd(link + 0x10, &expected, 4) || expected == UINT32_MAX ||
+            !rd(entry + 0x48, &generation, 4) || generation != expected) continue;
+        uint64_t actor = rd_ptr(entry + 0x40);
+        if (!actor || !rd(actor + 0x24, &lifecycle, 4) || (lifecycle >= 7 && lifecycle <= 11)) continue;
+        uint64_t table = rd_ptr(actor + 0x228), gear = table ? rd_ptr(table + 0x208) : 0;
+        uint64_t unit = rd_ptr(actor + 0x238), model = unit ? rd_ptr(unit + 0x3e0) : 0;
+        uint8_t valid;
+        if (!model || !gear || !rd(gear + 0x3d0, &valid, 1) || !(valid & 1) ||
+            !rd(gear + 0x3d4, &state, 4) || (state != 1 && state != 2)) continue;
+        if (rd_ptr(link + 8) != entry || !rd(entry + 0x48, &generation, 4) || generation != expected ||
+            rd_ptr(entry + 0x40) != actor) continue;
+        out[n++] = (Equipped){model, state == 2};
+    }
+    return n;
+}
 
 // Link's frame: his place in the render origin's frame (local) and his rotation, from his body's palette.
 static int link_frame(float local[3], float r[9], float body0[3]) {
@@ -203,6 +230,8 @@ int game_player_gear(GameGear *out, int max) {
     int need = 0, n = 0;
     float local[3], r[9], body0[3];
     int framed = link_frame(local, r, body0), drawing = 0;
+    Equipped equipped[8];
+    int owned = rt_game_version == 121, equipped_count = owned && framed ? equipped_models(game_player_actor(), equipped) : 0;
     char lay[8][64];
     for (int i = 0, nl = game_player_anim_layers(lay, 8); i < nl && i < 3; i++) drawing |= !strncmp(lay[i], "Bow_Attack_Charge", 17);
     plat_mutex_lock(&lock);
@@ -226,13 +255,22 @@ int game_player_gear(GameGear *out, int max) {
             else snprintf(slot[k].model, sizeof slot[k].model, "%.62s.", name);
         }
         if (k >= max) continue;
-        out[k].model[0] = 0, out[k].n = 0;
+        out[k].model[0] = 0, out[k].n = 0, out[k].sheathed = 0;
         n = k + 1;
         if (!name[0]) continue;
         float g[LF_GEAR_BONES * 12];
         int ne = slot[k].entries;
-        snprintf(out[k].model, sizeof out[k].model, "%s", name);   // named while it is looked for: held in the hand
+        snprintf(out[k].model, sizeof out[k].model, "%s", name);
         if (k == LF_GEAR_ARROW) continue;   // the figure holds it in the right hand, by the body's pose
+        if (owned) {
+            slot[k].found = 0;
+            for (int i = 0; i < equipped_count; i++) {
+                if (!named(equipped[i].model, slot[k].model)) continue;
+                slot[k].found = equipped[i].model;
+                out[k].sheathed = equipped[i].sheathed;
+                break;
+            }
+        }
         if (slot[k].found) {
             int nm = named(slot[k].found, slot[k].model), pl = nm && place_of_n(slot[k].found, g, ne);
             if (!(nm && pl && framed && dist2(g, body0) < 16)) {   // gone or moved away: found again
@@ -244,6 +282,7 @@ int game_player_gear(GameGear *out, int max) {
             }
         }
         if (!slot[k].found) {
+            if (owned) continue;
             uint64_t wait = (uint64_t)RETRY_MS << (slot[k].fails < 5 ? slot[k].fails : 5);
             if (now - slot[k].tried_ms >= (wait < RETRY_MAX_MS ? wait : RETRY_MAX_MS)) need = 1, slot[k].tried_ms = now;
             continue;

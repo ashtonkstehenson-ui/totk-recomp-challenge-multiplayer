@@ -2,13 +2,15 @@
 
 Up to four friends play side by side, each in their own world, as the four Links of Four Swords: a room shares
 everyone's progress, their achievement unlocks, a text chat and a voice chat, keeps group challenges the players reach
-together, and shows each friend in the world as a Link whose hair is their room colour (green, red, blue, purple). No
-game state crosses between the games.
+together, and shows each friend in the world as a Link whose hair is their room colour (green, red, blue, purple).
+By default each game keeps its own world and campaign progress.
 
 Rooms open once the prologue is over: the game joins only after Link has woken on the Great Sky Island in the newest
 save (the flag `SageOfSky_IsOpenShutterInWakeUpRoom`, read by `runtime/achievements.c` with the other save figures;
-`runtime/net_mp.c` `island_reached`). Until then the tab says so (state `MP_LOCKED`); a new game started later leaves
+`runtime/net_mp.c` `room_unlocked`). Until then the tab says so (state `MP_LOCKED`); a new game started later leaves
 the room again.
+
+The private 1.2.1 preview can open the room during the opening cave with `TOTK_MP_PROLOGUE=1`.
 
 ## Playing
 
@@ -88,11 +90,19 @@ the player's colour in every game: their name, dots, chat lines and their figure
 `kSlotCol`). Games ignore message kinds they do not know, so an older game in a newer room just keeps colours from
 the name.
 
-The room keeps, per player name, the best figures each has reported; a group challenge counts the sum of those, so a
-player leaving does not undo the room's progress. There is one track per figure with four tiers (bronze, silver, gold,
-legendary; `tools/mp_server.py` `TRACKS`), 24 challenges that advance together; `CHALLENGES` sends every track (figure,
-the room's total, tiers reached, the four targets) and `CHALLENGE` the one closest to done for games from before the
-tracks. The tiers reached are kept in `%APPDATA%/TotK Recomp/mp_room.json`.
+Group challenges are off by default. Start the room with `--challenges` to enable an achievement track with
+team targets of 1, 3, 6 and 10. Each player can contribute once per newly unlocked multiplayer achievement for
+joining a room, joining a trio, sending chat messages, using voice, spending time in a group, meeting nearby
+or placing markers. The client takes its baseline on joining and sends new unlocks until the room acknowledges
+them. The room stores receipts by room and case-insensitive player name in its state file. Keep the same nickname
+after reconnecting to retain that identity. Pending receipts survive a network reconnect to the same room while
+the game stays open. Restarting the game discards any receipt the room has yet to acknowledge.
+
+All six absolute save statistics remain visible on the roster. Old saves, changes in save totals, previously
+unlocked achievements, ordinary achievement notifications and group-tier unlocks contribute zero points.
+Joining an enabled room also treats previously completed team tiers as a baseline for local tier achievements.
+The shrine, lightroot, tower, Korok and heart tracks need individual gameplay evidence before they can award
+credit. The optional third-party TKMM Challenge Mode mod has its own settings.
 
 ## Multiplayer achievements
 
@@ -193,12 +203,16 @@ kept the words that followed the GameData flag `PlayerStatus.Life`. That flag on
 as the life changes and never reads it back. `game_player_life_set` writes the life itself, and the hearts follow
 (`TOTK_LIFE_SET` tests it).
 
-The duel (setting `mp_duel`, off by default; a `DUEL` line tells the room): each friend with it on can take life from
-this game's Link with their strikes (`runtime/net_mp.c` `duel_tick`). A strike begins when the friend's animation in
+Enable `mp_duel` on both clients to spar. It is off by default, and a `DUEL` line tells the room when a player opts in.
+On 1.2.1, the practice duel uses three separate hearts per player. When one player's duel hearts reach zero, the room
+announces the winner and refills the defeated player's duel hearts after 1.2 seconds. Story health and saves are
+independent of those duel hearts.
+
+A strike begins when the friend's animation in
 their `POS` lines is an attack (`Sword_Attack`, `Lsword_Attack`, `Spear_Attack`, `Sword_Blunt_Attack`; a charged one
 twice, from the air half again); 150 ms on it hits when they stand within reach (1.9 m for a sword, 2.4 m for a
 two-handed one, 2.8 m for a spear), at most 2 m above or below, facing Link. Link's raised shield (a `*_Guard*` layer
-of his animation, `frame_rate.c` `game_player_anim_layers`) toward the friend stops it (`ACT block`). A hit goes
+of his animation, `frame_rate.c` `game_player_anim_layers`) toward the friend stops it (`ACT block`). On 1.4.3, a hit goes
 through the game's own damage step (`runtime/hit_hook.c`, the patch set `hithook`): Link's damage step
 (main+0x2f9910) gathers the attacks that touched him into a hit list and hands it to main+0x315dd4, which turns each
 record into damage, the reaction animation and the knock-back; the patch replaces that call with a host function that
@@ -227,6 +241,83 @@ bow's string bends by its own entries. `profile/link-armor.bin` holds the weapon
 
 The ping over the friends' list is the round trip of a `PING` (every 2 s) to its `PONG`.
 
+## Shared enemy health preview
+
+The private 1.2.1 test build can opt in with `TOTK_MP_WORLD=1` and a compatible room server. The room binds enemy life by
+map instance and accepts each damage event once per connection. Hits that arrive during binding are queued in the same
+order. Each client applies the room's health target through native Life, so native death reactions and associated
+events can run in each game. Colgera registers its weak
+points under the dungeon actor's map identity, with separate records for each phase. The game derives boss damage and
+defeat from those weak points.
+
+The preview covers placed field enemies with native Life components, Colgera's vulnerable parts, and native health for
+Mucktorok, Marbled Gohma, and Queen Gibdo. In those three fights, room damage is delivered while the local game shows
+its native boss health bar. A returning player reaches the native midpoint before the room applies damage below half.
+The room keeps enemy health for up to two minutes after everyone disconnects. Temple locks can also be saved across server restarts as described under Temple progress.
+
+For the private field movement test, enable `TOTK_MP_WORLD_FIELD=1` alongside shared health on both clients. The first
+compatible player on the server's computer is preferred as the world host. Set `--world-host "Player name"` when
+starting the room to designate a particular host. A guest can temporarily drive a loaded enemy before the host arrives.
+When the host loads that enemy and applies its current transform, the guest starts following the host. Both players can
+damage the same enemy. Another player can take over if the owner unloads the enemy, disconnects, or stops sending
+poses. A follower restores its local AI and original physics mode when updates expire.
+
+Field enemies now play their position, rotation and animation on a shared 90 ms playback delay. In a two-player
+`--host-authority` room, the server can move a field enemy's AI to the nearer player between attacks. The client taking
+over must already have applied that enemy's current stream. The designated host continues to control enemy health.
+The simulator reads the main combat target from the game's Target component. Each observer resolves a player target
+to its local Link or the other player's native actor when available. The packet also carries the observed target
+position for clients that can represent it only as a point. This applies to the four standard ranks of Bokoblins,
+Boss Bokoblins, Moblins, Horriblins and Lizalfos.
+
+The Colgera preview sends the boss and nine part poses together. The follower applies them when its native encounter
+reaches the same phase and has its native boss HUD open. The current owner action selects fly, rush, or spread-shot
+requests in the game's scheduler. The client waits for the native HUD after a phase cutscene and replays weak-point
+breaks in sequence. Hazards, collision, and shared campaign progress still need verification before release.
+Queen Gibdo's Lightning Temple root uses the same phase gate and ownership transfer. Attack timing and hazards need
+their own synchronization.
+
+| Sender | Message | Fields |
+| --- | --- | --- |
+| Game | `WCLAIM` | Instance key, with `colgera` or `queen-gibdo` for the corresponding loaded encounter |
+| Game | `WKEEP` | Instance key of a live follower. Optional ownership epoch and applied revision confirm that the arriving host applied the current pose. |
+| Game | `WRELEASE` | Instance key |
+| Room | `WROLE` | Instance key, ownership epoch, owner flag |
+| Owner | `WPOSE` | Instance key, ownership epoch, 3 position values and 9 rotation values, optional animation and frame |
+| Room | `WPOSE` | Instance key, ownership epoch, revision, transform, optional animation and frame |
+| Game | `WFOCUS_ENABLE` | `focus1` after the room confirms `field1`. The room acknowledges with `WORLD focus1`. |
+| Owner | `WFOCUS` | Instance key, epoch, transform, animation, frame, target identity, observed target position |
+| Room | `WFOCUS` | Instance key, epoch, revision, transform, animation, frame, recipient-relative target identity and observed position |
+| Owner | `WBOSS` | Instance key, ownership epoch, native phase, action, boss and part transforms |
+| Room | `WBOSS` | Instance key, ownership epoch, revision, native phase, action, boss and part transforms |
+
+Clients offer `field1` after `life1` in `HELLO`. The room confirms it with `WORLD field1`. The room accepts transforms
+from the current owner and the follower checks the epoch and revision before applying them.
+
+### Teammate recovery preview
+
+In a 1.2.1 preview room, enable `TOTK_MP_REVIVE=1` and `TOTK_MP_WORLD=1` on both clients. A lethal hit leaves Link
+downed for 20 seconds when a teammate in the room can help. The teammate gets a revive prompt within 3 m and holds A
+for one second. The room confirms who can apply the revive. Link recovers up to three hearts on the same native actor
+and gets three seconds to move away. An expired window takes Link to the normal Game Over screen.
+
+### Temple progress preview
+
+With `TOTK_MP_CAMPAIGN=1` and `TOTK_MP_WORLD=1` on both clients, the room merges Wind, Fire, Water, and Lightning Temple locks separately.
+A player receives the locks when the corresponding temple is loaded and the quest is at the lock or terminal step.
+The native temple uses the shared locks to open the boss route. Water and Lightning also update their terminal
+counters. Each player uses their own native story prompts. Incoming lock changes wait while a local dialog or event fade is open.
+
+In a room started with `--host-authority` and `--world-host`, the host establishes each temple's progress. After a guest's first observation in that temple, new terminal completions can advance the room while its host is present. Giving the server an explicit `--state` file saves those locks for the room name and configured host across restarts. With the default state path, temple locks expire after the room has been empty for two minutes.
+
+### Ultrahand attachments in the 1.2.1 preview
+
+Clients supporting placed props and fixed joints can share attachments between identifiable map placements. The room records both attachment frames and the native body selected on each actor. This distinguishes a wheel's moving body from its chassis. On rejoin, the client waits for both local bodies before applying the joint. Detaching one pair leaves other pairs alone. Joint creation and removal use the game's physics routines.
+
+In a designated host's room with an explicit `--state` file, settled placements and joint edits are checkpointed together. The room also checkpoints the last accepted placement when its owner leaves. A fresh session restores those placements at rest, then negotiates ownership with the clients that load them.
+
+The adapter can close a fixed-joint loop when both endpoints have a complete body list and the two attachment frames agree in world space. Secondary body selection and closed loops have CPU regression coverage. A two-window test confirmed that the guest recreated a cart-to-wheel joint on the wheel's moving body. Grabbing the attached assembly again can fail. Autobuild creations without a stable placement identity remain outside this implementation.
+
 Friends show on the game's own minimap and in the world (`runtime/ui/menu.cpp` `radar_draw`, setting `mp_radar`).
 The overlay takes the game's camera from the G-buffer pass (`runtime/vk_exec_draw.c` `cam_take`: the 2368-byte block
 at vertex uniform 1, whose layout MacNativeGames documents) and projects world positions on the window
@@ -242,10 +333,14 @@ sky over 900 m, depths under -200 m). The mark key (`mp_mark_key`, G) sends a `M
 minutes. The player cards show each friend's layer and distance. Two multiplayer achievements count meetings (within
 30 m in the same layer) and markers.
 
+The host shares the clock across locations on 1.2.1. Two clients that support climate-aware weather
+also share outdoor weather within 200 m in the same climate and world layer. Elsewhere the guest's
+world manager selects the local weather.
+
 ## Figures
 
-On 1.2.1, remote avatars use the overlay by default. It draws Link and carried equipment with material colours
-and a ground shadow. On 1.4.3, the G-buffer renderer remains the default. Both paths use the same room position
+On 1.2.1, remote avatars use the overlay. It draws Link and carried equipment with colors sampled from
+the models' material textures and a ground shadow. On 1.4.3, the G-buffer renderer is the default. Both paths use the same room position
 and pose data.
 
 The G-buffer renderer draws each friend as a textured, animated Link. The game's lighting, shadows and fog apply to

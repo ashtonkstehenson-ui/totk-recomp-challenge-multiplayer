@@ -33,7 +33,7 @@
 
 static uint64_t flags_global(void) { return RT_V143 ? 0x7003ad66b0ull : 0x7004721b98ull; }
 static uint64_t bool_vtable(void) { return RT_V143 ? 0x70039403d0ull : 0x70045f8148ull; }
-enum { IA_TABLE = 3, IA_BYTES = 64, SA_TABLE = 17, SA_BYTES = 144, SA_ELEM = 0x50, INT_TABLE = 2, INT_BYTES = 40, INT_VALUE_AT = 28, ENUM_TABLE = 6, ENUM_BYTES = 56, ENUM_VALUE_AT = 28, ENTRY_BYTES = 24, VALUE_AT = 22, MAX_FLAGS = 200000, RING = 4096, BURST = 24, POLL_MS = 250, TABLE_STRIDE = 0x60,
+enum { BA_TABLE = 1, BA_BYTES = 64, IA_TABLE = 3, IA_BYTES = 64, SA_TABLE = 17, SA_BYTES = 144, SA_ELEM = 0x50, INT_TABLE = 2, INT_BYTES = 40, INT_VALUE_AT = 28, ENUM_TABLE = 6, ENUM_BYTES = 56, ENUM_VALUE_AT = 28, ENTRY_BYTES = 24, VALUE_AT = 22, MAX_FLAGS = 200000, RING = 4096, BURST = 24, POLL_MS = 250, TABLE_STRIDE = 0x60,
        MAX_TABLES = 24 };
 
 typedef struct {   // one table of the manager
@@ -49,6 +49,7 @@ static struct {
     Table b;                  // the bool table
     Table e;                  // the enum table (a quest's step: Step_<quest>), count 0 when it was not found
     Table n;                  // the int table (PlayerStatus.Life...), count 0 when it was not found
+    Table ba;                 // the v1.2.1 packed BoolArray table
     Table ia, sa;             // the int array and String64 array tables (Pouch.Weapon.EquipIndex, ...Content.Name)
     Table other[MAX_TABLES];  // the others, for the log
     int nother;
@@ -127,6 +128,8 @@ static int ready(int with_others) {
     // arrays 17 on (144-byte entries: +0x70 the count, +0x78 the elements, 0x50 bytes each with the text at +0xc)
     if (!table_at(p + 8 + IA_TABLE * TABLE_STRIDE, &F.ia, 1) || F.ia.stride != IA_BYTES) memset(&F.ia, 0, sizeof F.ia);
     if (!table_at(p + 8 + SA_TABLE * TABLE_STRIDE, &F.sa, 1) || F.sa.stride != SA_BYTES) memset(&F.sa, 0, sizeof F.sa);
+    if (rt_game_version == 121 &&
+        (!table_at(p + 8 + BA_TABLE * TABLE_STRIDE, &F.ba, 1) || F.ba.stride != BA_BYTES)) memset(&F.ba, 0, sizeof F.ba);
     for (int k = -8; with_others && k <= 16 && F.nother < MAX_TABLES; k++)
         if (k && table_at(p + 8 + (int64_t)k * TABLE_STRIDE, &F.other[F.nother], 1)) {
             rt_log("flags: table %+d: %u entries of %u bytes", k, F.other[F.nother].count, F.other[F.nother].stride);
@@ -261,6 +264,77 @@ static void test_sets(void) {
         if (!game_flag_set((uint32_t)h, v)) rt_log("flags: %08lx is no bool flag of this game", h);
         p = *end == ',' ? end + 1 : NULL;
     }
+}
+
+// v1.2.1 stores short BoolArrays as a bitset and a copy. Preserve locally activated bits in both cells.
+int game_bool_array_merge(uint32_t hash, unsigned count, uint32_t add, uint32_t *bits) {
+    if (rt_game_version != 121 || !count || count >= 32) return 0;
+    uint32_t mask = (1u << count) - 1;
+    if (add & ~mask) return 0;
+    plat_mutex_lock(&lock);
+    uint32_t index;
+    uint64_t words[8], value, backup;
+    int ok = F.ok && F.ba.count && (index = number_of(&F.ba, hash)) &&
+             rd(F.ba.entries + (uint64_t)BA_BYTES * index, words, sizeof words) &&
+             words[0] == 0x70045f96b8ull && (words[1] >> 32) == 1 && words[2] == count &&
+             words[4] == count && words[6] == count && !(words[5] & 7) && !(words[7] & 7) &&
+             words[5] != words[7] && rd(words[5], &value, 8) && rd(words[7], &backup, 8) &&
+             value == backup && !(value & ~(uint64_t)mask);
+    if (ok) {
+        if (add & ~(uint32_t)value) {
+            __atomic_fetch_or((uint64_t *)(uintptr_t)words[5], add, __ATOMIC_RELAXED);
+            __atomic_fetch_or((uint64_t *)(uintptr_t)words[7], add, __ATOMIC_RELAXED);
+        }
+        *bits = (uint32_t)value | add;
+    }
+    plat_mutex_unlock(&lock);
+    return ok;
+}
+
+// The Water and Lightning Temples use individual bool flags and a matching count. Check every entry
+// and the count before applying a room update, so a partly applied native terminal event can settle first.
+int game_terminal_merge(const uint32_t flags[4], uint32_t counter, uint32_t complete, uint32_t add, uint32_t *bits) {
+    if (rt_game_version != 121 || add > 15) return 0;
+    plat_mutex_lock(&lock);
+    uint32_t local = 0, index[5] = {0};
+    uint64_t addresses[5] = {0};
+    int ok = F.ok && F.n.count;
+    for (unsigned i = 0; ok && i < (complete ? 5u : 4u); i++) {
+        uint32_t id = number_of(&F.b, i < 4 ? flags[i] : complete);
+        uint8_t value;
+        uint64_t addr = F.b.entries + (uint64_t)ENTRY_BYTES * id + VALUE_AT;
+        if (!id || !rd(addr, &value, sizeof value) || value > 1) {
+            ok = 0;
+            break;
+        }
+        index[i] = id;
+        addresses[i] = addr;
+        if (i < 4) local |= (uint32_t)value << i;
+        else if (value != (local == 15)) ok = 0;
+    }
+    uint32_t id = ok ? number_of(&F.n, counter) : 0;
+    uint64_t addr = F.n.entries + (uint64_t)INT_BYTES * id + INT_VALUE_AT;
+    int32_t values[2], original = __builtin_popcount(local);
+    if (!complete) original = 4 - original;
+    ok = id && rd(addr, values, sizeof values) && values[0] == original && values[1] == original;
+    if (ok) {
+        uint32_t merged = local | add;
+        for (unsigned i = 0; i < (complete ? 5u : 4u); i++) {
+            int newly_open = i < 4 ? ((merged ^ local) & (1u << i)) != 0 : merged == 15 && local != 15;
+            if (!newly_open) continue;
+            __atomic_store_n((uint8_t *)(uintptr_t)addresses[i], 1, __ATOMIC_RELAXED);
+            F.b.was[index[i]] = 1;
+        }
+        if (merged != local) {
+            int32_t count = __builtin_popcount(merged);
+            if (!complete) count = 4 - count;
+            __atomic_store_n((int32_t *)(uintptr_t)addr, count, __ATOMIC_RELAXED);
+            __atomic_store_n((int32_t *)(uintptr_t)(addr + sizeof count), count, __ATOMIC_RELAXED);
+        }
+        *bits = merged;
+    }
+    plat_mutex_unlock(&lock);
+    return ok;
 }
 
 // Element i of an int array flag (Pouch.Weapon.EquipIndex: the pouch slot of the weapon in hand, -1 none).

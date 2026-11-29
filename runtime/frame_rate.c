@@ -290,11 +290,50 @@ int game_player_quat(float q[4]) {
     return 1;
 }
 
+// 1.2.1 uses the live Pouch.Armor.EquipIndexes.Head, Upper and Bottom flags. Their first element
+// indexes Pouch.Armor.Content.Name; -1 is an unequipped slot. These are the same GameData
+// identifiers the saved outfit reader uses in achievements.c. Publish only a complete outfit.
+static int pouch_armor(char out[3][48]) {
+    static const uint32_t equip[3] = {0xc88d0a1eu, 0x632017b5u, 0x94ce9bbfu};
+    static const char *const suffix[3] = {"_Head", "_Upper", "_Lower"};
+    static const char *const bare[3] = {"Armor_999_Head", "Armor_Default_Upper", "Armor_Default_Lower"};
+    char look[3][48] = {{0}};
+    int32_t indices[3];
+    uint32_t generation, after;
+    uint64_t actor = player_actor();
+    if (!actor || !read_guest(actor + 0x10, &generation, sizeof generation)) return 0;
+    for (int k = 0; k < 3; k++) {
+        if (!game_int_array_get(equip[k], 0, &indices[k])) return 0;
+        if (indices[k] == -1) continue;
+        char name[64];
+        if (indices[k] < 0 || !game_str_array_get(0x754e8549u, indices[k], name)) return 0;
+        if (!strcmp(name, bare[k])) continue;
+        size_t length = strlen(name), tail = strlen(suffix[k]);
+        if (length <= 6 + tail || length >= sizeof look[k] || strncmp(name, "Armor_", 6) ||
+            strcmp(name + length - tail, suffix[k])) return 0;
+        for (size_t j = 6; j < length - tail; j++) {
+            char c = name[j];
+            if (!((c >= '0' && c <= '9') || (c >= 'A' && c <= 'Z') ||
+                  (c >= 'a' && c <= 'z') || c == '_')) return 0;
+        }
+        memcpy(look[k], name, length + 1);
+    }
+    // GameData can change on the game thread while the network thread reads these arrays.
+    for (int k = 0; k < 3; k++) {
+        int32_t current;
+        if (!game_int_array_get(equip[k], 0, &current) || current != indices[k]) return 0;
+    }
+    if (player_actor() != actor || !read_guest(actor + 0x10, &after, sizeof after) || generation != after) return 0;
+    memcpy(out, look, sizeof look);
+    return 1;
+}
+
 // What Link wears now (1.4.3, measured with anim_probe.c): the actor's [+0x168]+0x2e0 holds his model's parts, a
 // pointer each at +0x20 + 0x18 k, and each part's name at its +0x18 (Armor_1043_Lower, Armor_Default_Upper when the
 // slot is bare, Armor_999_Head with no headgear, Armor_Default_Extra_00 for the body's own pieces). out[0..2] get the
 // head, upper and lower pieces' names, "" for none or a default; 1 when the list was read.
 int game_player_armor(char out[3][48]) {
+    if (rt_game_version == 121) return pouch_armor(out);
     static const char *const kind[3] = {"_Head", "_Upper", "_Lower"};
     uint64_t actor = RT_V143 ? player_actor() : 0, a = actor ? read_ptr(actor + 0x168) : 0, list = a ? read_ptr(a + 0x2e0) : 0;
     for (int k = 0; k < 3; k++) out[k][0] = 0;

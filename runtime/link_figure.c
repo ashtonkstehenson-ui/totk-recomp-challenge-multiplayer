@@ -428,6 +428,7 @@ typedef struct {
     const uint8_t *mats;   // its material names (u8 length, bytes)
     const uint8_t *verts, *skin, *tris, *cls, *mtri, *uvs, *zatlas, *astc;   // in the file; mtri: u16 material a triangle
     uint8_t *atlas;        // side x side RGBA8, decoded at its first use
+    uint8_t *overlay_rgba; // sampled corners of each triangle, kept without the decoded atlas on the overlay path
 } ArmorModel;
 typedef struct {
     char name[48];
@@ -586,8 +587,7 @@ static int hidden(const ArmorPiece *const worn[3], const ArmorPiece *own, const 
     return 0;
 }
 
-static const uint8_t *lib_atlas(ArmorModel *a) {
-    if (a->atlas) return a->atlas;
+static uint8_t *decode_atlas(const ArmorModel *a) {
     uint64_t bytes = 4ull * a->side * a->side;
     uint8_t *px = malloc(bytes);
     if (!px || ZSTD_decompress(px, bytes, a->zatlas, a->zsize) != bytes) {
@@ -611,7 +611,30 @@ static const uint8_t *lib_atlas(ArmorModel *a) {
         }
         q += 28 + nb;
     }
-    return a->atlas = px;
+    return px;
+}
+
+static const uint8_t *lib_atlas(ArmorModel *a) {
+    if (!a->atlas) a->atlas = decode_atlas(a);
+    return a->atlas;
+}
+
+static const uint8_t *lib_overlay_colors(ArmorModel *a) {
+    if (a->overlay_rgba) return a->overlay_rgba;
+    uint8_t *decoded = a->atlas ? NULL : decode_atlas(a);
+    const uint8_t *atlas = a->atlas ? a->atlas : decoded;
+    if (!atlas) return NULL;
+    size_t corners = 3ull * a->ntris;
+    uint8_t *colors = malloc(4 * corners);
+    for (size_t i = 0; colors && i < corners; i++) {
+        float uv[2];
+        memcpy(uv, a->uvs + i * sizeof uv, sizeof uv);
+        uint32_t x = (uint32_t)fminf(a->side - 1, fmaxf(0, uv[0] * a->side));
+        uint32_t y = (uint32_t)fminf(a->side - 1, fmaxf(0, uv[1] * a->side));
+        memcpy(colors + i * 4, atlas + 4ull * (y * a->side + x), 4);
+    }
+    free(decoded);
+    return a->overlay_rgba = colors;
 }
 
 int link_figure_gear_model(const char *actor, char out[48], int *entries) {
@@ -663,7 +686,7 @@ static void free_dressed_figure(LinkFigure *f) {
         free(f->parent), free(f->bind), free(f->inv_bind), free(f->bone_names);
     }
     free(f->verts), free(f->skin), free(f->tris), free(f->cls);
-    free(f->uvs), free(f->normals), free(f->albedo), free(f);
+    free(f->uvs), free(f->normals), free(f->albedo), free(f->overlay_rgba), free(f);
 }
 
 const LinkFigure *link_figure_dressed_gear(const char look[3][48], const char gear[LF_GEAR][48], int overlay) {
@@ -702,6 +725,7 @@ const LinkFigure *link_figure_dressed_gear(const char look[3][48], const char ge
     f->verts = malloc(12ull * nv), f->skin = malloc(16ull * nv), f->tris = malloc(12ull * nt), f->cls = malloc(nt);
     f->uvs = malloc(24ull * nt), f->normals = malloc(12ull * nt);
     f->albedo = overlay ? NULL : calloc(1, 4ull * DRESS_W * DRESS_H);
+    f->overlay_rgba = overlay ? malloc(12ull * nt) : NULL;
     if (!f->verts || !f->skin || !f->tris || !f->cls || !f->uvs || !f->normals || (!overlay && !f->albedo)) {
         free_dressed_figure(f);
         return base;
@@ -728,8 +752,16 @@ const LinkFigure *link_figure_dressed_gear(const char look[3][48], const char ge
         uint32_t side = a->side < place[k][2] ? a->side : place[k][2];   // a larger one is cut to its slot
         float qx = (float)place[k][0] / DRESS_W, qy = (float)place[k][1] / DRESS_H;
         float sx = (float)a->side / DRESS_W, sy = (float)a->side / DRESS_H;
+        const uint8_t *colors = f->overlay_rgba ? lib_overlay_colors(a) : NULL;
         uint8_t hide[1024] = {0};   // per material: hidden by what is worn
-        for (uint32_t m = 0; m < a->nmats && m < 1024; m++) hide[m] = (uint8_t)hidden(worn, own[k], model_mat(a, m));
+        for (uint32_t m = 0; m < a->nmats && m < 1024; m++) {
+            const uint8_t *mat = model_mat(a, m);
+            // The shield's transient guard barrier is a separate rendered effect around its body.
+            const char barrier[] = "Mt_Body_Ef";
+            int guard_effect = k == 5 && !strcmp(gear[1], "Weapon_Shield_102") &&
+                               mat[0] == sizeof barrier - 1 && !memcmp(mat + 1, barrier, sizeof barrier - 1);
+            hide[m] = (uint8_t)(guard_effect || hidden(worn, own[k], mat));
+        }
         uint32_t kept = 0;
         for (uint32_t i = 0; i < a->ntris; i++) {
             uint32_t mat = (uint32_t)(a->mtri[2 * i] | a->mtri[2 * i + 1] << 8);
@@ -742,6 +774,8 @@ const LinkFigure *link_figure_dressed_gear(const char look[3][48], const char ge
                 f->uvs[6ull * o + 2 * c] = qx + uv[0] * sx, f->uvs[6ull * o + 2 * c + 1] = qy + uv[1] * sy;
             }
             f->cls[o] = a->cls[i];
+            if (colors) memcpy(f->overlay_rgba + 12ull * o, colors + 12ull * i, 12);
+            else if (overlay) f->cls[o] |= LF_UNTEXTURED;
         }
         if (f->albedo) {
             const uint8_t *px = lib_atlas(a);

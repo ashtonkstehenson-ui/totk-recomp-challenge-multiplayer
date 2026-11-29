@@ -42,6 +42,7 @@ extern "C" {
 #include "friend_sfx.h"
 #include "link_figure.h"
 #include "net_mp.h"
+#include "mp_revive.h"
 #include "voice.h"
 #include "amiibo.h"
 #include "cheats.h"
@@ -74,6 +75,7 @@ int gfx_world_to_screen(const float world[3], float out[2], float *dist);
 int gfx_camera_ground_axes(float right[2], float fwd[2]);
 int gfx_hud_to_screen(float from_right, float from_bottom, float out[2], float *height);
 int gfx_view(float view_proj[16], float eye[3], float map[4]);
+int gfx_scene_sun(float out[3]);
 void gfx_depth_want(const float ndc_rect[4]);
 int gfx_depth_begin(void);
 float gfx_depth_at(float ndc_x, float ndc_y);
@@ -2164,6 +2166,7 @@ static bool voice_active(void);
 static bool radar_active(void) {
     MpView v;
     mp_view(&v);
+    if (v.practice_duel_life >= 0) return true;
     if (!radar_on(v)) return voice_active();
     for (int i = 0; i < v.nplayers; i++)
         if (v.players[i].has_pos && strcmp(v.players[i].name, v.me)) return true;
@@ -2213,13 +2216,45 @@ static void draw_figure(ImDrawList *dl, ImVec2 feet, float tall, ImVec4 col, flo
 
 // A friend as Link's mesh (link_figure.c), standing at feet and turned yaw radians (the figure's forward, +z, towards
 // x = sin yaw, z = cos yaw): each vertex through the game's camera, the triangles from far to near, each shaded by its
-// facing to a light from above and in front. The hair takes the friend's colour, so each Link is told apart at a
-// glance; alpha is the opacity. Triangles of less than a quarter pixel are left out, which thins a far figure.
+// facing to the scene's sun. Hair uses the outfit material. Triangles of less than a quarter pixel are left out.
 // The NDC rectangle around every figure drawn this frame (x0, y0, x1, y1): the depth to copy for the next one.
 static float g_fig_rect[4];
 static bool g_fig_any;
 
-static bool draw_link_mesh(ImDrawList *dl, const LinkFigure *lf, const float *pv, const float feet[3], float yaw, ImVec4 col,
+// The dressed mesh supplies display-encoded material bytes. Scale their linear intensities
+// and encode once for ImGui's UNORM target. The base figure uses its own atlas or class color.
+static ImVec4 shade_overlay_vertex(ImVec4 base, const uint8_t *rgba, float light) {
+    struct SrgbLightTable {
+        uint8_t value[256][256];
+        static double linear(double srgb) {
+            return srgb <= 0.04045 ? srgb / 12.92 : pow((srgb + 0.055) / 1.055, 2.4);
+        }
+        SrgbLightTable() {
+            double channel[256], midpoint[255];
+            for (int c = 0; c < 256; c++) channel[c] = linear(c / 255.0);
+            for (int c = 0; c < 255; c++) midpoint[c] = linear((c + 0.5) / 255.0);
+            for (int level = 0; level < 256; level++) {
+                unsigned encoded = 0;
+                for (int c = 0; c < 256; c++) {
+                    double intensity = channel[c] * (level / 255.0);
+                    while (encoded < 255 && intensity >= midpoint[encoded]) encoded++;
+                    value[level][c] = (uint8_t)encoded;
+                }
+            }
+        }
+    };
+    static const SrgbLightTable lut;
+    const uint8_t *row = lut.value[(int)(fmaxf(0.f, fminf(1.f, light)) * 255.f + 0.5f)];
+    if (!rgba) {
+        // Fallback material colors use the same sRGB encoding as sampled clothing and skin.
+        return ImVec4(row[(unsigned)(255.f * base.x + .5f)] / 255.f,
+                      row[(unsigned)(255.f * base.y + .5f)] / 255.f,
+                      row[(unsigned)(255.f * base.z + .5f)] / 255.f, base.w);
+    }
+    return ImVec4(row[rgba[0]] / 255.f, row[rgba[1]] / 255.f, row[rgba[2]] / 255.f, rgba[3] / 255.f);
+}
+
+static bool draw_link_mesh(ImDrawList *dl, const LinkFigure *lf, const float *pv, const float feet[3], float yaw,
                            float alpha, float W, float H) {
     float vp[16], eye[3], map[4];
     if (!gfx_view(vp, eye, map)) return false;
@@ -2275,7 +2310,7 @@ static bool draw_link_mesh(ImDrawList *dl, const LinkFigure *lf, const float *pv
     std::sort(order.begin(), order.end());
     ImVec4 base[LF_CLASSES] = {
         ImVec4(0.91f, 0.74f, 0.60f, 1),   // skin
-        ImVec4(col.x * 0.9f + 0.08f, col.y * 0.9f + 0.08f, col.z * 0.9f + 0.08f, 1),   // hair: the friend's colour
+        ImVec4(198.f/255, 158.f/255, 84.f/255, 1),   // hair on an untextured model
         ImVec4(0.24f, 0.52f, 0.27f, 1),   // tunic: the Hylian green
         ImVec4(0.78f, 0.70f, 0.55f, 1),   // trousers
         ImVec4(0.45f, 0.30f, 0.19f, 1),   // leather
@@ -2284,14 +2319,9 @@ static bool draw_link_mesh(ImDrawList *dl, const LinkFigure *lf, const float *pv
         ImVec4(0.60f, 0.66f, 0.72f, 1),   // metal
         ImVec4(0.35f, 0.78f, 0.63f, 1),   // rauru
     };
-    // The light: from above, from the camera's side and a little from its left, so the side the player sees is lit
-    // the way the game lights a character in daylight. Half-Lambert (the dark side keeps some light) on smooth vertex
-    // normals, which are the posed faces' normals summed at each vertex.
-    float rgt[2] = {1, 0}, fwd[2] = {0, 1};
-    gfx_camera_ground_axes(rgt, fwd);
-    float light[3] = {-fwd[0] * 0.55f - rgt[0] * 0.3f, 0.78f, -fwd[1] * 0.55f - rgt[1] * 0.3f};
-    float ll = sqrtf(light[0] * light[0] + light[1] * light[1] + light[2] * light[2]);
-    for (float &x : light) x /= ll;
+    // Without a current cascade, only the diffuse sky term is available.
+    float light[3] = {};
+    bool sun = gfx_scene_sun(light) != 0;
     static std::vector<float> vn, lit;
     vn.assign(3ull * lf->nverts, 0.0f);
     lit.resize(lf->nverts);
@@ -2309,11 +2339,11 @@ static bool draw_link_mesh(ImDrawList *dl, const LinkFigure *lf, const float *pv
         if (nl < 1e-12f) { lit[i] = 0.8f; continue; }
         float wn[3] = {(cy * n[0] + syaw * n[2]) / nl, n[1] / nl, (-syaw * n[0] + cy * n[2]) / nl};   // to the world
         float hl = (wn[0] * light[0] + wn[1] * light[1] + wn[2] * light[2]) * 0.5f + 0.5f;
-        lit[i] = fminf(1.0f, 0.50f + 0.62f * hl * hl);
+        lit[i] = sun ? fminf(1.0f, 0.50f + 0.62f * hl * hl) : 0.8f;
     }
     ImDrawListFlags flags = dl->Flags;   // no anti-aliased fringe: it shows as light seams between the triangles
     dl->Flags &= ~ImDrawListFlags_AntiAliasedFill;
-    // The base figure lives in the font atlas. Dressed overlay figures use their material colours.
+    // The base figure lives in the font atlas. Dressed figures carry colors sampled from their own materials.
     const bool use_texture = g_fig_tex && lf->atlas;
     ImVec2 uv0 = g_fig_uv0, uvd(g_fig_uv1.x - g_fig_uv0.x, g_fig_uv1.y - g_fig_uv0.y);
     ImVec2 white = use_texture ? ImVec2(uv0.x + uvd.x * (4.0f / lf->atlas_side), uv0.y + uvd.y * (4.0f / lf->atlas_side))
@@ -2327,15 +2357,15 @@ static bool draw_link_mesh(ImDrawList *dl, const LinkFigure *lf, const float *pv
             uint32_t tri = order[first].second;
             const uint32_t *ix = lf->tris + 3 * tri;
             uint8_t cls = lf->cls[tri] & 0x7f;
-            bool textured = use_texture && !(lf->cls[tri] & LF_UNTEXTURED);
+            bool has_albedo = !(lf->cls[tri] & LF_UNTEXTURED);
+            bool textured = use_texture && has_albedo;
+            const uint8_t *sample = has_albedo && lf->overlay_rgba ? lf->overlay_rgba + 12ull * tri : nullptr;
             ImVec4 c = textured ? ImVec4(1, 1, 1, 1) : base[cls < LF_CLASSES ? cls : LF_LEATHER];
-            if (textured && cls == LF_HAIR)   // the hair texture's shading in the friend's colour (its blond brightened back)
-                c = ImVec4(fminf(1.0f, base[LF_HAIR].x * 1.6f), fminf(1.0f, base[LF_HAIR].y * 1.6f), fminf(1.0f, base[LF_HAIR].z * 1.6f), 1);
             const float *uv = lf->uvs + 6 * tri;
             for (int k = 0; k < 3; k++) {
-                float sh = lit[ix[k]];
+                ImVec4 vertex = shade_overlay_vertex(c, sample ? sample + 4 * k : nullptr, lit[ix[k]]);
                 ImVec2 tuv = textured ? ImVec2(uv0.x + uvd.x * uv[2 * k], uv0.y + uvd.y * uv[2 * k + 1]) : white;
-                dl->PrimVtx(ImVec2(sx[ix[k]], sy[ix[k]]), tuv, ui_col(ImVec4(c.x * sh, c.y * sh, c.z * sh, 1), alpha));
+                dl->PrimVtx(ImVec2(sx[ix[k]], sy[ix[k]]), tuv, ui_col(vertex, alpha * vertex.w));
             }
         }
     }
@@ -2657,7 +2687,12 @@ static void world_tags(const MenuTarget *t, const MpView &v, float scale, bool (
             static const char no_gear[LF_GEAR][48] = {};
             static int gear_off = -1;
             if (gear_off < 0) gear_off = cfg_get("TOTK_FIGURE_GEAR") && !strcmp(cfg_get("TOTK_FIGURE_GEAR"), "0");
-            const LinkFigure *figure = link_figure_dressed_gear(p.look, gear_off ? no_gear : p.gear, !gbuf);
+            bool attachments = p.has_body && lf->npalm && lf->parent && fs_->anim >= 0 &&
+                               fs_->anim < lf->nanims && !lf->anims[fs_->anim].mats;
+            // Before LOOK arrives the base figure wears the Hylian outfit. An empty LOOK means Link removed it.
+            static const char bare[3][48] = {"Armor_999_Head", "Armor_Default_Upper", "Armor_Default_Lower"};
+            bool undressed = p.has_look && !p.look[0][0] && !p.look[1][0] && !p.look[2][0];
+            const LinkFigure *figure = link_figure_dressed_gear(undressed ? bare : p.look, attachments && !gear_off ? p.gear : no_gear, !gbuf);
             if (!figure) figure = lf;
             static std::vector<float> pose, pose2;
             if (gbuf && ngfig < MP_MAX_PLAYERS) {   // posed by the renderer at the moment it draws
@@ -2686,7 +2721,7 @@ static void world_tags(const MenuTarget *t, const MpView &v, float scale, bool (
                 float rot[9];
                 link_figure_orient(p.rot, p.has_body ? 0 : fs_->turn, rot);
                 link_figure_rotate(figure, pose.data(), rot);
-                drawn = draw_link_mesh(dl, figure, pose.data(), p.pos, 0, col, 1.0f, W, H);
+                drawn = draw_link_mesh(dl, figure, pose.data(), p.pos, 0, 1.0f, W, H);
             }
         }
         if (!drawn) draw_figure(dl, feet, tall, col, a);
@@ -2781,6 +2816,19 @@ static void minimap_dots(const MenuTarget *t, const MpView &v, float scale, bool
     }
 }
 
+static bool world_tags_hidden() {
+    if (rt_game_version != 121) return false;
+    static uint64_t checked = 0;
+    static bool hidden = false;
+    const uint64_t now = plat_now_ms();
+    if (now >= checked) {
+        hidden = menu_ui_open("GameOver_00") || menu_ui_open("LoadingFade_00") ||
+                 menu_ui_open("EventFade_00");
+        checked = now + 100;
+    }
+    return hidden;
+}
+
 static void radar_draw(const MenuTarget *t, float scale) {
     if (full_menu()) return;
     MpView v;
@@ -2796,9 +2844,18 @@ static void radar_draw(const MenuTarget *t, float scale) {
             if (!strcmp(speak[i], name)) return true;
         return false;
     };
-    if (radar_on(v))
-        world_tags(t, v, scale, [](const char *name, void *ctx) { return (*(decltype(talking) *)ctx)(name); }, &talking);
-    if (radar_on(v)) minimap_dots(t, v, scale, [](const char *name, void *ctx) { return (*(decltype(talking) *)ctx)(name); }, &talking);
+    if (radar_on(v)) {
+        if (world_tags_hidden()) {
+            if (gfx_figures_wanted()) {
+                const GfxFigure empty = {};
+                gfx_figures_set(&empty, 0);
+            }
+        } else {
+            auto talk = [](const char *name, void *ctx) { return (*(decltype(talking) *)ctx)(name); };
+            world_tags(t, v, scale, talk, &talking);
+            minimap_dots(t, v, scale, talk, &talking);
+        }
+    }
     float lh = fs + 10 * scale;
     if (v.state == MP_CONNECTED && v.ping_ms > 0) {   // the room's round trip, on top: green, then amber, then red
         char text[32];
@@ -2811,6 +2868,33 @@ static void radar_draw(const MenuTarget *t, float scale) {
         dl->AddText(font, fs, ImVec2(x + 22 * scale, y + 5 * scale), ui_col(kUiCream), text);
         y += lh + 4 * scale;
     }
+    if (v.practice_duel_life >= 0) {
+        char text[64];
+        snprintf(text, sizeof text, "%s  %g / %d", menu_text(UI_MENU_MP_DUEL), v.practice_duel_life / 4.0,
+                 MP_PRACTICE_DUEL_MAX / 4);
+        ImVec2 ts = font->CalcTextSizeA(fs, FLT_MAX, 0, text);
+        float x = right - ts.x - 30 * scale;
+        dl->AddRectFilled(ImVec2(x, y), ImVec2(right, y + lh), ui_col(kUiPanel, 0.78f), lh / 2);
+        dl->AddCircleFilled(ImVec2(x + 12 * scale, y + lh / 2), 5 * scale, ui_col(kUiDanger));
+        dl->AddText(font, fs, ImVec2(x + 22 * scale, y + 5 * scale), ui_col(kUiCream), text);
+        y += lh + 4 * scale;
+    }
+    unsigned revive_seconds = 0;
+    int revive = mp_revive_hint(&revive_seconds);
+    if (revive != MP_REVIVE_HIDDEN) {
+        char text[128];
+        if (revive == MP_REVIVE_DOWNED)
+            snprintf(text, sizeof text, menu_text(UI_MENU_MP_REVIVE_TIMER), revive_seconds);
+        else
+            snprintf(text, sizeof text, "%s", menu_text(UI_MENU_MP_REVIVE));
+        ImVec2 ts = font->CalcTextSizeA(fs, FLT_MAX, 0, text);
+        float left = ((float)t->width - ts.x) * 0.5f - 10 * scale;
+        float bottom = (float)t->height - 76 * scale;
+        dl->AddRectFilled(ImVec2(left, bottom - lh), ImVec2(left + ts.x + 20 * scale, bottom),
+                          ui_col(kUiPanel, 0.86f), lh / 2);
+        dl->AddText(font, fs, ImVec2(left + 10 * scale, bottom - lh + 5 * scale),
+                    ui_col(revive == MP_REVIVE_DOWNED ? kUiWarn : kUiCream), text);
+    }
     // the list: friends with their distance and layer (or just who talks, without positions)
     for (int i = 0; i < v.nplayers; i++) {
         const MpPlayer &p = v.players[i];
@@ -2819,16 +2903,19 @@ static void radar_draw(const MenuTarget *t, float scale) {
         bool where = radar_on(v) && p.has_pos;
         if (!where && !talk) continue;
         char text[128], dist[32] = "";
+        bool down = mp_revive_peer_downed(p.slot);
         if (where) {
             mp_distance(hypotf(p.pos[0] - v.me_pos[0], p.pos[2] - v.me_pos[2]), dist, sizeof dist);
-            snprintf(text, sizeof text, "%s  ·  %s  ·  %s", p.name, dist, menu_text(kLayerName[mp_layer(p.pos[1])]));
+            snprintf(text, sizeof text, "%s  ·  %s  ·  %s", p.name, dist,
+                     menu_text(down ? UI_MENU_MP_DOWNED : kLayerName[mp_layer(p.pos[1])]));
         } else {
             snprintf(text, sizeof text, "%s", p.name);
         }
         ImVec2 ts = font->CalcTextSizeA(fs, FLT_MAX, 0, text);
         float w = ts.x + 30 * scale, x = right - w;
         dl->AddRectFilled(ImVec2(x, y), ImVec2(right, y + lh), ui_col(kUiPanel, 0.78f), lh / 2);
-        dl->AddCircleFilled(ImVec2(x + 12 * scale, y + lh / 2), 5 * scale, ui_col(talk ? kUiZonai : mp_name_col(p.name)));
+        dl->AddCircleFilled(ImVec2(x + 12 * scale, y + lh / 2), 5 * scale,
+                           ui_col(down ? kUiWarn : (talk ? kUiZonai : mp_name_col(p.name))));
         dl->AddText(font, fs, ImVec2(x + 22 * scale, y + 5 * scale), ui_col(talk ? kUiZonai : kUiCream), text);
         y += lh + 4 * scale;
     }

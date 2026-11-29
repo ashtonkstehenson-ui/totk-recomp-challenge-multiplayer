@@ -73,7 +73,7 @@ def main():
     args = parser.parse_args()
     source = args.source.read_text()
     start = source.index("static int read_guest(")
-    end = source.index("static void speed_report(", start)
+    end = source.index("int game_player_pose(", start)
     with tempfile.TemporaryDirectory(prefix="world-clock-", dir=ROOT / "build") as directory:
         directory = Path(directory)
         path, exe = directory / "check.c", directory / "check.exe"

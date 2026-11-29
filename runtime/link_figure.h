@@ -32,6 +32,7 @@ typedef struct {
     float *uvs;        // 6 per triangle: its corners in the atlas (0..1)
     uint8_t *atlas;    // atlas_side x atlas_side RGBA8, lifted for the overlay
     uint8_t *albedo;   // the same as stored (sRGB)
+    uint8_t *overlay_rgba; // three sampled RGBA8 colors per triangle for dressed overlay figures
     uint32_t atlas_side;
     uint32_t atlas_rows;   // the albedo's rows when not square (a dressed figure, 2048 x 1024), 0 square
     uint32_t nbones;
@@ -92,7 +93,7 @@ int link_figure_find(const LinkFigure *f, const char *name);   // the animation 
 const LinkFigure *link_figure_dressed(const char look[3][48]);
 // The same carrying gear (LF_GEAR_* actor names, Weapon_Sword_168; "" none): each item's model from the library on
 // bones of its own (LinkFigure gear_bone0), in the hand when the body pose has no place for it.
-// An overlay figure uses material colours, and its allocation remains valid until the next overlay lookup.
+// An overlay figure samples its materials into vertex colors. Its allocation is valid until the next overlay lookup.
 const LinkFigure *link_figure_dressed_gear(const char look[3][48], const char gear[LF_GEAR][48], int overlay);
 // The model an item's actor shows (Weapon_Sword_103.Weapon_Sword_103 for Weapon_Sword_168), from the library, and
 // how many palette entries its vertices use (*entries, up to LF_GEAR_BONES); 0 none.

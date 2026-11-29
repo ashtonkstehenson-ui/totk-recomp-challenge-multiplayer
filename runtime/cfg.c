@@ -72,6 +72,7 @@ static const char *const known[] = {
     "ANIM_PROBE", "ACH_POPUP", "ACH_SOUND", "MP", "MP_CHAT_KEY", "MP_NAME", "MP_PASSWORD",
     "MP_SERVER", "MP_VOICE", "MP_VOICE_KEY", "MP_VOICE_MODE", "MP_VOICE_VOL", "MP_RADAR", "MP_MARK_KEY",
     "MP_DUEL", "GMD_PROBE", "BORDERLESS", "DS_LIGHT", "DS_TRIGGERS", "LANG_MOD", "MENU_TEST_MP_SUB",
+    "MP_WORLD", "MP_WORLD_FIELD", "MP_REVIVE", "MP_CAMPAIGN", "MP_PROLOGUE",
     "MOUSE_SMOOTH", "SHADER_TOAST",
     "ZSTD_CHECK", "ZSTD_NATIVE",
 };
@@ -114,6 +115,8 @@ static const struct { const char *key, *section; } sections[] = {
     {"MP_PASSWORD", "multiplayer"}, {"MP_CHAT_KEY", "multiplayer"}, {"MP_VOICE", "multiplayer"},
     {"MP_VOICE_MODE", "multiplayer"}, {"MP_VOICE_KEY", "multiplayer"}, {"MP_VOICE_VOL", "multiplayer"},
     {"MP_RADAR", "multiplayer"}, {"MP_MARK_KEY", "multiplayer"}, {"MP_DUEL", "multiplayer"},
+    {"MP_WORLD", "multiplayer"}, {"MP_WORLD_FIELD", "multiplayer"}, {"MP_REVIVE", "multiplayer"},
+    {"MP_CAMPAIGN", "multiplayer"}, {"MP_PROLOGUE", "multiplayer"},
     {"DS_LIGHT", "input"}, {"DS_TRIGGERS", "input"}, {"MOUSE_SMOOTH", "input"},
     {"BIND_A", "input"}, {"BIND_B", "input"}, {"BIND_X", "input"}, {"BIND_Y", "input"}, {"BIND_LCLICK", "input"},
     {"BIND_RCLICK", "input"}, {"BIND_L", "input"}, {"BIND_R", "input"}, {"BIND_ZL", "input"}, {"BIND_ZR", "input"},
@@ -157,6 +160,9 @@ static const CfgMeta metas[] = {
     {"MP_CHAT_KEY", "t", "t|y|enter|off", LIVE}, {"MP_VOICE", "1", "0|1", LIVE}, {"MP_VOICE_MODE", "push", "push|open", LIVE},
     {"MP_VOICE_KEY", "v", "v|b|g|h|capslock", LIVE}, {"MP_VOICE_VOL", "100", "0..200", LIVE},
     {"MP_RADAR", "1", "0|1", LIVE}, {"MP_MARK_KEY", "g", "g|b|h|n|off", LIVE}, {"MP_DUEL", "0", "0|1", LIVE},
+    {"MP_WORLD", "0", "0|1", RESTART}, {"MP_WORLD_FIELD", "0", "0|1", RESTART},
+    {"MP_REVIVE", "0", "0|1", RESTART}, {"MP_CAMPAIGN", "0", "0|1", RESTART},
+    {"MP_PROLOGUE", "0", "0|1", RESTART},
     {"OUTPUT_RES", "1920x1080", NULL, RESTART}, {"RENDER_SCALE", "game", "game|50|67|75|100|125|150|200", RESTART},
     {"HUD_WIDTH", "full", "full|21:9|16:9", RESTART},
     {"DYNAMIC_RES", "1", "0|1", LIVE},   // resolution.c res_dynres_live

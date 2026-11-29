@@ -31,6 +31,7 @@ typedef struct {
     float frames[3];        // its frame: from + (to - from) u, to below from when a loop started over (net_mp.c place_on)
     float rot[4];           // a friend's Link's whole rotation (x, y, z, w; game_player_quat), from the yaw when not sent
     char look[3][48];       // the armor pieces the player wears (head, upper, lower; "" none), from LOOK lines
+    int has_look;           // the peer has reported its outfit, including an explicitly empty one
     char gear[LF_GEAR][48]; // what a friend carries (link_figure.h LF_GEAR_*: weapon, shield, bow; "" none), POS lines
     int has_body;           // body: a friend's real pose (POS lines' last field), between the samples as the place is
     LinkBody body;
@@ -69,7 +70,9 @@ typedef struct {
     char challenge[160];
     int challenge_total, challenge_target, challenges_done;   // challenges_done: every group challenge is reached
     int ping_ms;            // the round trip to the room (PING to PONG, every 2 s, smoothed), 0 not measured yet
+    int practice_duel_life; // quarter hearts in a 1.2.1 duel, -1 when there is no opponent
 } MpView;
+enum { MP_PRACTICE_DUEL_MAX = 12 };
 
 enum { MP_LINE_CHAT, MP_LINE_ACH, MP_LINE_EVENT };
 typedef struct {
@@ -80,6 +83,8 @@ typedef struct {
 
 void mp_tick(void);                    // starts the thread on the first call; cheap afterwards (the menu's frame)
 void mp_view(MpView *out);
+// The other Link's rendered transform while both members of a pair are in the same loaded area.
+int mp_pair_matrix(uint64_t now, float matrix[12]);
 int mp_lines(MpLine *out, int max);    // the chat log, oldest first; returns how many
 int mp_take_toast(MpLine *out);        // the next line to show as a notice, 1 when there was one
 int mp_send_chat(const char *text);    // queued for the thread; 0 when not connected
